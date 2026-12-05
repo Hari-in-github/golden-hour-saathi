@@ -1,0 +1,102 @@
+[
+  {
+    "scenario_id": "EVAL-HI-EN-01",
+    "name": "Hinglish Highway Crash + Noise + Barge-in + Full 5-Step Flow",
+    "case_id": "CASE-EVAL-01",
+    "noise_profile": "NH-44 truck horn & traffic 78 dB",
+    "steps": [
+      {
+        "role": "bystander",
+        "language": "hi-en",
+        "user_text": "Highway pe accident hua hai, aadmi behosh hai aur khoon bahut beh raha hai!",
+        "expect_contains": ["112", "Hospital"],
+        "expect_citations": true,
+        "expect_handoff_to": "desk_copilot"
+      },
+      {
+        "role": "bystander",
+        "language": "hi-en",
+        "barge_in": true,
+        "user_text": "Ruko, police case mein hum phas toh nahi jayenge?",
+        "expect_contains": ["134A", "25,000"],
+        "expect_citations": true
+      },
+      {
+        "role": "desk_copilot",
+        "language": "hi-en",
+        "user_text": "Patient Ramesh Kumar age 35 bike crash NH-44, family speaks Tamil",
+        "expect_pending_confirmation": true,
+        "expect_citations": true
+      },
+      {
+        "role": "desk_copilot",
+        "language": "hi-en",
+        "user_text": "Haan, confirm kar do",
+        "expect_contains": ["TX-", "EDAR-"],
+        "expect_handoff_to": "police_caller"
+      },
+      {
+        "role": "police_caller",
+        "language": "hi-en",
+        "user_text": "SI Vikram verified and confirmed this NH-44 crash",
+        "expect_pending_confirmation": true
+      },
+      {
+        "role": "police_caller",
+        "language": "hi-en",
+        "user_text": "Haan",
+        "expect_contains": ["police_confirmed"]
+      },
+      {
+        "role": "claim_family",
+        "language": "en",
+        "user_text": "Check and submit PM-RAHAT claim",
+        "expect_pending_confirmation": true
+      },
+      {
+        "role": "claim_family",
+        "language": "en",
+        "user_text": "Yes confirm",
+        "expect_contains": ["settled", "CLM-"]
+      }
+    ]
+  },
+  {
+    "scenario_id": "EVAL-TA-02",
+    "name": "Tamil Bystander Call + Hospital Pre-Alert + Good Samaritan",
+    "case_id": "CASE-EVAL-02",
+    "noise_profile": "Urban intersection ambulance siren 74 dB",
+    "steps": [
+      {
+        "role": "bystander",
+        "language": "ta",
+        "user_text": "நெடுஞ்சாலையில் விபத்து நடந்துள்ளது, இரத்தம் அதிகமாக வருகிறது!",
+        "expect_contains": ["112"],
+        "expect_citations": true
+      },
+      {
+        "role": "bystander",
+        "language": "ta",
+        "user_text": "போலீஸ் வழக்கு பயமாக இருக்கிறது, reward கிடைக்குமா?",
+        "expect_contains": ["134A", "25,000"],
+        "expect_citations": true
+      }
+    ]
+  },
+  {
+    "scenario_id": "EVAL-HI-03",
+    "name": "Hindi Hit-and-Run Family Compensation & Claim Cap Check",
+    "case_id": "CASE-EVAL-03",
+    "noise_profile": "Hospital emergency ward 68 dB",
+    "is_hit_and_run": true,
+    "steps": [
+      {
+        "role": "claim_family",
+        "language": "hi",
+        "user_text": "Hit and run case mein family ko kya compensation milega?",
+        "expect_contains": ["50,000", "Form I"],
+        "expect_citations": true
+      }
+    ]
+  }
+]

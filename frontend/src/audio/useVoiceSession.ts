@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AccidentCase, LanguageCode, PendingAction, RoleAgent, TranscriptItem } from "../types";
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToInt16(b64: string): Int16Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Int16Array(bytes.buffer);
+}
+
+export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: (c: AccidentCase) => void) {
+  const [status, setStatus] = useState<"connecting" | "ready" | "closed">("connecting");
+  const [mode, setMode] = useState<"gemini_live" | "simulator">("simulator");
+  const [micActive, setMicActive] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [transcripts, setTranscripts] = useState<TranscriptItem[]>([]);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [lastHandoff, setLastHandoff] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const playbackCursorRef = useRef<number>(0);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const onCaseUpdateRef = useRef(onCaseUpdate);
+  onCaseUpdateRef.current = onCaseUpdate;
+
+  const stopPlayback = useCallback(() => {
+    for (const src of activeSourcesRef.current) {
+      try {
+        src.stop();
+      } catch {
+        // ignore already stopped
+      }
+    }
+    activeSourcesRef.current = [];
+    playbackCursorRef.current = 0;
+    setSpeaking(false);
+  }, []);
+
+  const playPcm24k = useCallback((b64: string, sampleRate = 24000) => {
+    const ctx = audioCtxRef.current ?? new AudioContext({ sampleRate });
+    audioCtxRef.current = ctx;
+    const pcm = base64ToInt16(b64);
+    const float32 = new Float32Array(pcm.length);
+    for (let i = 0; i < pcm.length; i += 1) {
+      float32[i] = pcm[i] / 32768;
+    }
+    const buffer = ctx.createBuffer(1, float32.length, sampleRate);
+    buffer.copyToChannel(float32, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime, playbackCursorRef.current);
+    src.start(startAt);
+    playbackCursorRef.current = startAt + buffer.duration;
+    activeSourcesRef.current.push(src);
+    setSpeaking(true);
+    src.onended = () => {
+      activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== src);
+      if (activeSourcesRef.current.length === 0) {
+        setSpeaking(false);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/ws/voice/${role}/${encodeURIComponent(caseId)}`;
+    setStatus("connecting");
+    setTranscripts([]);
+    setPendingAction(null);
+
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data) as Record<string, unknown>;
+      const type = msg.type as string;
+      if (type === "session_ready") {
+        setStatus("ready");
+        setMode((msg.mode as "gemini_live" | "simulator") ?? "simulator");
+      } else if (type === "audio_delta") {
+        playPcm24k(msg.data_b64 as string, (msg.sample_rate as number) || 24000);
+      } else if (type === "interrupted") {
+        stopPlayback();
+        setTranscripts((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-int`,
+            speaker: "system",
+            text: "Barge-in detected: agent paused immediately.",
+            timestamp: new Date().toLocaleTimeString(),
+          },
+        ]);
+      } else if (type === "transcript") {
+        const lat = (msg.latency_ms as number | undefined) ?? null;
+        if (lat !== null) {
+          setLastLatencyMs(lat);
+        }
+        setTranscripts((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${Math.random()}`,
+            speaker: msg.speaker as "user" | "agent",
+            text: msg.text as string,
+            language: msg.language as string | undefined,
+            citations: (msg.citations as string[] | undefined) ?? [],
+            latencyMs: lat ?? undefined,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+        ]);
+      } else if (type === "pending_confirmation") {
+        setPendingAction(msg.action as PendingAction);
+      } else if (type === "action_confirmed") {
+        setPendingAction(null);
+        setTranscripts((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-conf`,
+            speaker: "system",
+            text: "Confirmed by human & executed with full audit log.",
+            timestamp: new Date().toLocaleTimeString(),
+          },
+        ]);
+      } else if (type === "a2a_handoff") {
+        const h = msg.handoff as { from_agent: string; to_agent: string; reason: string };
+        setLastHandoff(`A2A: ${h.from_agent} → ${h.to_agent} (${h.reason})`);
+      } else if (type === "case_updated" && msg.case) {
+        onCaseUpdateRef.current?.(msg.case as AccidentCase);
+      }
+    };
+
+    ws.onclose = () => setStatus("closed");
+
+    return () => {
+      stopPlayback();
+      ws.close();
+      wsRef.current = null;
+    };
+  }, [role, caseId, playPcm24k, stopPlayback]);
+
+  const sendText = useCallback((text: string, language?: LanguageCode) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: "user_text", text, language }));
+  }, []);
+
+  const bargeIn = useCallback(() => {
+    stopPlayback();
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "barge_in" }));
+    }
+  }, [stopPlayback]);
+
+  const confirmPending = useCallback((actionId?: string) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: "confirm_action", action_id: actionId }));
+    setPendingAction(null);
+  }, []);
+
+  const toggleMic = useCallback(
+    async (fallbackUtterance?: string) => {
+      if (micActive) {
+        processorRef.current?.disconnect();
+        micStreamRef.current?.getTracks().forEach((t) => t.stop());
+        processorRef.current = null;
+        micStreamRef.current = null;
+        setMicActive(false);
+        if (wsRef.current?.readyState === WebSocket.OPEN && mode === "simulator") {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "end_turn",
+              fallback_text: fallbackUtterance,
+            })
+          );
+        }
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        audioCtxRef.current = ctx;
+        const src = ctx.createMediaStreamSource(stream);
+        const proc = ctx.createScriptProcessor(4096, 1, 1);
+        proc.onaudioprocess = (ev) => {
+          if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          const int16 = new Int16Array(input.length);
+          for (let i = 0; i < input.length; i += 1) {
+            const s = Math.max(-1, Math.min(1, input[i]));
+            int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          }
+          wsRef.current.send(
+            JSON.stringify({
+              type: "audio_chunk",
+              data_b64: arrayBufferToBase64(int16.buffer),
+            })
+          );
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        micStreamRef.current = stream;
+        processorRef.current = proc;
+        setMicActive(true);
+        if (speaking) {
+          bargeIn();
+        }
+      } catch {
+        // Browser mic unavailable -> fall back to quick simulated voice turn
+        if (fallbackUtterance) {
+          sendText(fallbackUtterance);
+        }
+      }
+    },
+    [bargeIn, micActive, mode, sendText, speaking]
+  );
+
+  return {
+    status,
+    mode,
+    micActive,
+    speaking,
+    lastLatencyMs,
+    transcripts,
+    pendingAction,
+    lastHandoff,
+    sendText,
+    bargeIn,
+    confirmPending,
+    toggleMic,
+  };
+}

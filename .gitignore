@@ -20,6 +20,14 @@ cred.json
 # Large slide files (the PDF of the deck is committed instead)
 *.pptx
 
-# Local outputs
+# Local outputs & caches
+data/
 eval/recordings/
 *.log
+.pytest_cache/
+.ruff_cache/
+
+# Frontend dependencies and build artifacts
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo

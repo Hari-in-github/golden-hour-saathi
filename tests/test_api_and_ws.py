@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from golden_hour_saathi.api.main import create_app
+
+
+def test_rest_lifecycle_and_dashboard(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "api.db", seed=True)
+    with TestClient(app) as client:
+        index = client.get("/")
+        assert index.status_code == 200
+        assert "Golden Hour Saathi" in index.text
+
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+
+        agents = client.get("/api/agents")
+        assert agents.status_code == 200
+        assert len(agents.json()["agents"]) == 5
+
+        funnel = client.get("/api/dashboard/funnel?district=Lucknow")
+        assert funnel.status_code == 200
+        data = funnel.json()
+        assert data["funnel"]["crashes_reported"] >= 9
+        assert len(data["funnel"]["station_bottlenecks"]) >= 1
+
+        # Create fresh case & advance through read-back gate
+        created = client.post(
+            "/api/cases",
+            json={
+                "case_id": "CASE-API-1",
+                "district": "Lucknow",
+                "crash_location": "NH-44 Km 18",
+                "patient_name": "Ramesh Kumar",
+                "family_language": "ta",
+            },
+        )
+        assert created.status_code == 200
+
+        turn = client.post(
+            "/api/cases/CASE-API-1/turn",
+            json={"role": "desk_copilot", "text": "Patient Ramesh Kumar age 35 bike crash, family speaks Tamil"},
+        )
+        assert turn.status_code == 200
+        assert turn.json()["pending_action"] is not None
+        action_id = turn.json()["pending_action"]["action_id"]
+
+        conf = client.post("/api/cases/CASE-API-1/confirm", json={"action_id": action_id})
+        assert conf.status_code == 200
+        assert conf.json()["status"] == "executed"
+        assert conf.json()["tx_id"].startswith("TX-")
+
+        # Fast-forward police clock to 45h elapsed -> near timeout
+        adv = client.post("/api/cases/CASE-API-1/advance-clock", json={"police_hours_elapsed": 45.0})
+        assert adv.status_code == 200
+        assert adv.json()["police_clock"]["is_near_timeout"] is True
+
+        # Staff Copilot Q&A
+        ask = client.post(
+            "/api/copilot/ask",
+            json={"question": "Which cases in my district may time out today?", "district": "Lucknow"},
+        )
+        assert ask.status_code == 200
+        assert "CASE-API-1" in ask.json()["at_risk_case_ids"]
+        assert len(ask.json()["citations"]) >= 1
+
+
+def test_voice_and_dashboard_websockets(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "ws.db", seed=True)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/dashboard") as dash_ws:
+            snap = dash_ws.receive_json()
+            assert snap["type"] == "dashboard_snapshot"
+            assert snap["overview"]["funnel"]["district"] == "Lucknow"
+
+        with client.websocket_connect("/ws/voice/bystander/CASE-WS-1") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "session_ready"
+            assert ready["role"] == "bystander"
+
+            ws.send_json(
+                {
+                    "type": "user_text",
+                    "text": "Highway pe accident hua hai, khoon beh raha hai!",
+                    "language": "hi-en",
+                }
+            )
+            user_tx = ws.receive_json()
+            assert user_tx["type"] == "transcript" and user_tx["speaker"] == "user"
+            agent_tx = ws.receive_json()
+            assert agent_tx["type"] == "transcript" and agent_tx["speaker"] == "agent"
+            assert "112" in agent_tx["text"]
+            handoff_msg = ws.receive_json()
+            assert handoff_msg["type"] == "a2a_handoff"
+            case_msg = ws.receive_json()
+            assert case_msg["type"] == "case_updated"
+
+            # Barge-in interrupt
+            ws.send_json({"type": "barge_in"})
+            interrupted = ws.receive_json()
+            assert interrupted["type"] == "interrupted"
+
+            # Simulated audio chunk + end_turn
+            pcm = b"\x00\x01" * 160
+            ws.send_json({"type": "audio_chunk", "data_b64": base64.b64encode(pcm).decode("ascii")})
+            ws.send_json({"type": "end_turn", "fallback_text": "Police case se dar lag raha hai"})
+            u2 = ws.receive_json()
+            assert u2["audio_bytes"] == len(pcm)
+            a2 = ws.receive_json()
+            assert "134A" in a2["text"]
+            _ = ws.receive_json()  # case_updated
+
+        with client.websocket_connect("/ws/voice/desk_copilot/CASE-WS-1") as desk_ws:
+            _ = desk_ws.receive_json()  # session_ready
+            desk_ws.send_json(
+                {"type": "user_text", "text": "Patient Arjun age 29 NH-44 crash family speaks Tamil"}
+            )
+            _ = desk_ws.receive_json()  # user
+            _ = desk_ws.receive_json()  # agent readback
+            pending_msg = desk_ws.receive_json()
+            assert pending_msg["type"] == "pending_confirmation"
+            action_id = pending_msg["action"]["action_id"]
+            _ = desk_ws.receive_json()  # case_updated
+
+            desk_ws.send_json({"type": "confirm_action", "action_id": action_id})
+            confirmed = desk_ws.receive_json()
+            assert confirmed["type"] == "action_confirmed"
+            assert confirmed["result"]["tx_id"].startswith("TX-")
+            _ = desk_ws.receive_json()  # case_updated

@@ -1,0 +1,271 @@
+from __future__ import annotations
+
+import contextlib
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from golden_hour_saathi.agents import (
+    AgentOrchestrator,
+    AgentTurnResult,
+    StaffCopilot,
+    StaffCopilotResponse,
+    get_agent_registry,
+)
+from golden_hour_saathi.api.schemas import (
+    AdvanceClockRequest,
+    AgentTurnRequest,
+    CaseDetailResponse,
+    ConfirmActionRequest,
+    CreateCaseRequest,
+    DashboardOverviewResponse,
+    StaffCopilotRequest,
+)
+from golden_hour_saathi.config import get_settings
+from golden_hour_saathi.domain.models import AccidentCase, PatientInfo, RoleAgent, utc_now
+from golden_hour_saathi.domain.rules import (
+    compute_claim_eligibility,
+    compute_compensation_options,
+    compute_golden_hour_status,
+    compute_good_samaritan_eligibility,
+    compute_police_clock,
+    compute_sha_clock,
+    compute_treatment_coverage,
+)
+from golden_hour_saathi.domain.state_machine import compute_district_funnel
+from golden_hour_saathi.kb import get_retriever
+from golden_hour_saathi.storage import SQLiteCaseRepository
+from golden_hour_saathi.voice import LiveVoiceGateway, compute_telemetry_summary
+
+
+class DashboardBroadcaster:
+    def __init__(self) -> None:
+        self._connections: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._connections.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._connections.discard(ws)
+
+    async def broadcast(self, payload: dict) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(self._connections):
+            try:
+                await ws.send_json(payload)
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                dead.append(ws)
+        for ws in dead:
+            self._connections.discard(ws)
+
+
+def _build_case_detail(case: AccidentCase) -> CaseDetailResponse:
+    now = utc_now()
+    return CaseDetailResponse(
+        case=case,
+        golden_hour=compute_golden_hour_status(case.crash_time, case.treatment.admitted_at, now),
+        police_clock=compute_police_clock(
+            case.police.edar_sent_at,
+            case.police.confirmation_window_hours,
+            case.police.confirmed_at,
+            now,
+        ),
+        treatment_coverage=compute_treatment_coverage(
+            case.treatment.spend_inr,
+            case.treatment.admitted_at,
+            now,
+            case.patient.has_pmjay,
+            case.patient.has_private_insurance,
+        ),
+        sha_clock=compute_sha_clock(case.claim.submitted_at, case.claim.settled_at, now),
+        claim_eligibility=compute_claim_eligibility(case),
+        compensation_routes=compute_compensation_options(case.patient.is_hit_and_run),
+        good_samaritan_eligibility=compute_good_samaritan_eligibility(
+            bool(case.good_samaritan.hospital_certificate_id),
+            bool(case.good_samaritan.police_certificate_id),
+        ),
+    )
+
+
+def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
+    settings = get_settings()
+    repo = SQLiteCaseRepository(db_path or settings.sqlite_path)
+    orchestrator = AgentOrchestrator(repo)
+    copilot = StaffCopilot(repo)
+    broadcaster = DashboardBroadcaster()
+
+    async def _build_overview(district: str | None = None) -> DashboardOverviewResponse:
+        cases = await repo.list_cases(district=district)
+        metrics = await repo.list_voice_metrics()
+        funnel = compute_district_funnel(cases, district=district)
+        telemetry = compute_telemetry_summary(metrics, cases)
+        summaries = [
+            {
+                "case_id": c.case_id,
+                "patient_name": c.patient.name,
+                "stage": c.stage.value,
+                "tx_id": c.treatment.pm_rahat_tx_id,
+                "station": c.police.station_name,
+                "police_clock": compute_police_clock(
+                    c.police.edar_sent_at,
+                    c.police.confirmation_window_hours,
+                    c.police.confirmed_at,
+                ).model_dump(mode="json"),
+                "spend_inr": c.treatment.spend_inr,
+                "claim_status": c.claim.status,
+            }
+            for c in cases
+        ]
+        return DashboardOverviewResponse(funnel=funnel, telemetry=telemetry, recent_cases=summaries)
+
+    async def _notify_dashboard(case_id: str) -> None:
+        overview = await _build_overview()
+        await broadcaster.broadcast(
+            {
+                "type": "dashboard_update",
+                "updated_case_id": case_id,
+                "overview": overview.model_dump(mode="json"),
+            }
+        )
+
+    voice_gateway = LiveVoiceGateway(repo, orchestrator, on_case_updated=_notify_dashboard)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await repo.init()
+        if seed:
+            await repo.seed_if_empty()
+        yield
+
+    application = FastAPI(title="Golden Hour Saathi API", version="0.1.0", lifespan=lifespan)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @application.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {
+            "status": "ok",
+            "app": settings.app_name,
+            "ai_mode": settings.resolved_ai_mode(),
+            "live_model": settings.live_model,
+            "flash_model": settings.flash_model,
+        }
+
+    @application.get("/api/agents")
+    async def list_agents() -> dict:
+        return {"agents": [a.model_dump(mode="json") for a in get_agent_registry()]}
+
+    @application.get("/api/cases", response_model=list[AccidentCase])
+    async def list_cases(district: str | None = None) -> list[AccidentCase]:
+        return await repo.list_cases(district=district)
+
+    @application.post("/api/cases", response_model=CaseDetailResponse)
+    async def create_case(req: CreateCaseRequest) -> CaseDetailResponse:
+        cid = req.case_id or f"CASE-{uuid.uuid4().hex[:6].upper()}"
+        case = AccidentCase(
+            case_id=cid,
+            district=req.district,
+            caller_language=req.caller_language,
+            patient=PatientInfo(
+                name=req.patient_name,
+                crash_location=req.crash_location,
+                is_hit_and_run=req.is_hit_and_run,
+                family_language=req.family_language,
+            ),
+        )
+        await repo.save_case(case)
+        await _notify_dashboard(cid)
+        return _build_case_detail(case)
+
+    @application.get("/api/cases/{case_id}", response_model=CaseDetailResponse)
+    async def get_case(case_id: str) -> CaseDetailResponse:
+        case = await repo.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
+        return _build_case_detail(case)
+
+    @application.post("/api/cases/{case_id}/turn", response_model=AgentTurnResult)
+    async def run_agent_turn(case_id: str, req: AgentTurnRequest) -> AgentTurnResult:
+        res = await orchestrator.handle_turn(
+            role=req.role,
+            case_id=case_id,
+            user_text=req.text,
+            language=req.language,
+        )
+        await _notify_dashboard(case_id)
+        return res
+
+    @application.post("/api/cases/{case_id}/confirm")
+    async def confirm_action(case_id: str, req: ConfirmActionRequest) -> dict:
+        res = await orchestrator.toolkit.confirm_pending_action(case_id, req.action_id)
+        await _notify_dashboard(case_id)
+        return res
+
+    @application.post("/api/cases/{case_id}/advance-clock", response_model=CaseDetailResponse)
+    async def advance_clock(case_id: str, req: AdvanceClockRequest) -> CaseDetailResponse:
+        case = await repo.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
+        now = utc_now()
+        if req.police_hours_elapsed is not None:
+            case.police.edar_sent_at = now - timedelta(hours=req.police_hours_elapsed)
+        if req.treatment_days_elapsed is not None:
+            case.treatment.admitted_at = now - timedelta(days=req.treatment_days_elapsed)
+        if req.add_spend_inr > 0:
+            case.treatment.spend_inr += req.add_spend_inr
+        await repo.save_case(case)
+        await _notify_dashboard(case_id)
+        return _build_case_detail(case)
+
+    @application.get("/api/dashboard/funnel", response_model=DashboardOverviewResponse)
+    async def dashboard_funnel(district: str | None = None) -> DashboardOverviewResponse:
+        return await _build_overview(district=district)
+
+    @application.post("/api/copilot/ask", response_model=StaffCopilotResponse)
+    async def copilot_ask(req: StaffCopilotRequest) -> StaffCopilotResponse:
+        return await copilot.answer_question(req.question, district=req.district)
+
+    @application.get("/api/kb/search")
+    async def kb_search(q: str, category: str | None = None) -> dict:
+        hits = get_retriever().search(q, category=category, top_k=4)
+        return {"hits": [h.model_dump(mode="json") for h in hits]}
+
+    @application.websocket("/ws/voice/{role}/{case_id}")
+    async def ws_voice(websocket: WebSocket, role: RoleAgent, case_id: str) -> None:
+        await voice_gateway.handle_websocket(websocket, role, case_id)
+
+    @application.websocket("/ws/dashboard")
+    async def ws_dashboard(websocket: WebSocket) -> None:
+        await broadcaster.connect(websocket)
+        try:
+            overview = await _build_overview()
+            await websocket.send_json(
+                {
+                    "type": "dashboard_snapshot",
+                    "overview": overview.model_dump(mode="json"),
+                }
+            )
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            broadcaster.disconnect(websocket)
+
+    dist_dir = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    if dist_dir.exists():
+        application.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="pwa")
+
+    return application
+
+
+app = create_app()

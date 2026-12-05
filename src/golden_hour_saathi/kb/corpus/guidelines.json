@@ -1,0 +1,102 @@
+[
+  {
+    "id": "pm_rahat_cashless_01",
+    "category": "pm_rahat",
+    "source_title": "MoRTH & NHA PM-RAHAT Cashless Treatment of Road Accident Victims Scheme",
+    "section": "Section 3 & 4 — Entitlement & No-Deposit Mandate",
+    "citation": "PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)",
+    "title": "Cashless Trauma Treatment up to ₹1.5 Lakh for 7 Days",
+    "content": "Every victim of a motor vehicle road accident on any category of road is entitled to cashless stabilization and trauma treatment at any designated/empanelled hospital up to ₹1,50,000 for a maximum of 7 days from the date of accident. Hospitals must NOT demand any upfront deposit or advance payment from the victim, family, or Good Samaritan.",
+    "keywords": ["pm-rahat", "cashless", "deposit", "no deposit", "1.5 lakh", "150000", "7 days", "free treatment", "advance", "billing", "tamil", "hindi"]
+  },
+  {
+    "id": "pm_rahat_sc_mandate_02",
+    "category": "pm_rahat",
+    "source_title": "Supreme Court Order on Right to Trauma Care (May 2026) & MoRTH Circular",
+    "section": "Directive 2 — Article 21 Compliance & Handover",
+    "citation": "SC Trauma Care Order (May 2026) & NHA Circular §5.3",
+    "title": "Right to Life Golden-Hour Care & Post-7-Day Handover",
+    "content": "Under the May 2026 Supreme Court mandate affirming emergency trauma care as part of Article 21 Right to Life, states must operate PM-RAHAT in full. When treatment approaches ₹1,50,000 or Day 7, the hospital desk must prepare a seamless handover to AB-PMJAY (if eligible), private motor/health insurance, or the State Trauma Fund without interrupting emergency care.",
+    "keywords": ["supreme court", "handover", "pm-jay", "day 7", "limit", "cap", "insurance", "article 21"]
+  },
+  {
+    "id": "edar_police_clock_03",
+    "category": "police_edar",
+    "source_title": "NHA TMS 2.0 & MoRTH eDAR Integration SOP",
+    "section": "Section 5 — Police Confirmation Window (24h / 48h)",
+    "citation": "TMS 2.0 – eDAR SOP §5.1-§5.4",
+    "title": "24/48-Hour Police eDAR Confirmation & Escalation",
+    "content": "Upon opening a PM-RAHAT case in TMS 2.0, the hospital transmits the Treatment ID and patient crash details to the jurisdictional police station via eDAR. The police officer must confirm accident details within 24 hours (simple/hit-and-run cases) or 48 hours (serious/highway cases). Lapsed confirmations escalate to the District Collector / Nodal Officer and jeopardize claim settlement.",
+    "keywords": ["edar", "police", "24 hour", "48 hour", "confirmation", "window", "timeout", "collector", "tx id", "tms 2.0"]
+  },
+  {
+    "id": "sha_claim_settlement_04",
+    "category": "claims_sha",
+    "source_title": "State Health Agency (SHA) & GIC Claim Reimbursement Protocol",
+    "section": "Section 6 — Claim Package & 10-Day Settlement SLA",
+    "citation": "NHA SHA Claim Settlement SOP §6.1-§6.3",
+    "title": "Claim Pack Verification & 10-Day Reimbursement",
+    "content": "To avoid rejection (~20% historical rejection due to missing paperwork), the hospital claim pack must include: (1) valid PM-RAHAT Treatment ID, (2) police eDAR confirmation, (3) itemized hospital bills capped at ₹1,50,000, and (4) clinical/discharge summary. Verified claims are routed to SHA/GIC for settlement within 10 days.",
+    "keywords": ["claim", "sha", "gic", "10 days", "settlement", "bills", "discharge summary", "rejection", "ineligible"]
+  },
+  {
+    "id": "good_samaritan_law_05",
+    "category": "good_samaritan",
+    "source_title": "Motor Vehicles Act Section 134A & MoRTH Good Samaritan Rules",
+    "section": "Rule 3-7 — Legal Protection & Non-Harassment",
+    "citation": "MV Act §134A & MoRTH Good Samaritan Rules 2020",
+    "title": "Good Samaritan Legal Protection from Police & Hospital Harassment",
+    "content": "A Good Samaritan who assists or transports a road-accident victim has full statutory protection against civil or criminal liability. Police cannot compel the bystander to reveal personal details, stay at the station, or become a witness against their will. Hospitals cannot ask the Good Samaritan for money, registration fees, or deposits.",
+    "keywords": ["good samaritan", "bystander", "police fear", "134a", "protection", "harassment", "witness", "identity", "reward"]
+  },
+  {
+    "id": "good_samaritan_reward_06",
+    "category": "good_samaritan",
+    "source_title": "MoRTH Scheme for Grant of Award to the Good Samaritan",
+    "section": "Paragraph 4 — ₹25,000 Cash Award Procedure",
+    "citation": "MoRTH Good Samaritan Award Scheme §4",
+    "title": "₹25,000 Good Samaritan Award Filing",
+    "content": "A Good Samaritan who saves a life by shifting a victim of a fatal/major motor accident to hospital within the golden hour is eligible for a ₹25,000 award and appreciation certificate. Filing requires the hospital admission acknowledgment certificate and police acknowledgment forwarded to the District Level Appraisal Committee.",
+    "keywords": ["25000", "25,000", "award", "reward", "certificate", "good samaritan", "appraisal"]
+  },
+  {
+    "id": "first_aid_bleeding_07",
+    "category": "first_aid",
+    "source_title": "Approved National Trauma Bystander First-Aid Protocol (MoHFW / Red Cross)",
+    "section": "Protocol 1 — Scene Safety & Severe Bleeding Control",
+    "citation": "Approved Trauma First-Aid Protocol §1-§2",
+    "title": "Bleeding Control & 112 Dispatch (Non-Diagnostic)",
+    "content": "Step 1: Ensure scene safety away from moving traffic and immediately alert 112. Step 2: Do NOT diagnose medical conditions. Step 3: For severe bleeding, press firmly and continuously on the wound using a clean cloth or bandage. If blood soaks through, add another cloth on top without removing the first. Keep the victim calm until ambulance/hospital arrival.",
+    "keywords": ["first aid", "bleeding", "khoon", "blood", "pressure", "cloth", "112", "ambulance", "wound", "trauma"]
+  },
+  {
+    "id": "first_aid_unconscious_08",
+    "category": "first_aid",
+    "source_title": "Approved National Trauma Bystander First-Aid Protocol (MoHFW / Red Cross)",
+    "section": "Protocol 3 — Unconscious Victim, Airway & Helmet Rule",
+    "citation": "Approved Trauma First-Aid Protocol §3-§4",
+    "title": "Unconscious Victim Breathing Check & Spinal/Helmet Precaution",
+    "content": "Check if the victim responds to voice and is breathing normally (look for chest rise). Do NOT remove a motorcycle helmet unless the victim is not breathing or airway is blocked. Avoid twisting the neck or back. Do NOT give water, tea, or food to an unconscious or severely injured victim. If breathing normally and no spinal injury is suspected, keep airway clear.",
+    "keywords": ["unconscious", "behosh", "breathing", "saans", "helmet", "neck", "spinal", "water", "first aid"]
+  },
+  {
+    "id": "compensation_hit_and_run_09",
+    "category": "compensation",
+    "source_title": "Compensation to Victims of Hit and Run Motor Accidents Scheme, 2022",
+    "section": "Paragraph 3 & Form I — Solatium Fund Amounts",
+    "citation": "MoRTH Hit-and-Run Scheme 2022 §3-§5",
+    "title": "Hit-and-Run Compensation: ₹2 Lakh Death / ₹50,000 Grievous Hurt",
+    "content": "In hit-and-run cases where the offending vehicle cannot be traced, families are entitled to fixed Solatium compensation of ₹2,00,000 for death and ₹50,000 for grievous hurt. Submit Form I with FIR/eDAR, injury or post-mortem report, and claimant bank/Aadhaar details to the Claims Enquiry Officer (SDM/Tehsildar) for GIC DBT payout.",
+    "keywords": ["hit and run", "hit-and-run", "2 lakh", "200000", "50000", "50,000", "solatium", "sdm", "compensation", "family"]
+  },
+  {
+    "id": "compensation_mact_10",
+    "category": "compensation",
+    "source_title": "Motor Vehicles Act §166 & §159 — MACT & DAR Fast-Track",
+    "section": "Section 159 & 166 — Tribunal Claim & Documents",
+    "citation": "MV Act §159 & §166 (DAR-MACT Rules)",
+    "title": "MACT Compensation Claim & Required Documents",
+    "content": "When the offending vehicle is known, victims or families can claim full compensation before the Motor Accident Claims Tribunal (MACT) against the third-party insurer/owner. Police transmit the eDAR/DAR directly to MACT. Families should preserve the FIR, eDAR number, hospital bills, discharge/disability records, and income proof, and file within 6 months (or seek legal aid via DLSA).",
+    "keywords": ["mact", "tribunal", "compensation", "dar", "insurance", "third party", "dlsa", "legal aid", "family"]
+  }
+]

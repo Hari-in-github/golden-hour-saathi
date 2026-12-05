@@ -1,19 +1,47 @@
 [project]
 name = "with-google-gemini"
 version = "0.1.0"
-description = "Add your description here"
+description = "Golden Hour Saathi: real-time voice agents for India's road-accident golden hour"
 readme = "README.md"
 authors = [
     { name = "Hari", email = "harimanu9693@gmail.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
+    "aiosqlite>=0.20.0",
+    "fastapi>=0.115.0",
+    "google-adk>=1.0.0",
     "google-genai>=3.7.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "uvicorn[standard]>=0.34.0",
+    "websockets>=14.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
 ]
 
 [project.scripts]
 with-google-gemini = "with_google_gemini:main"
+golden-hour-saathi = "golden_hour_saathi.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/with_google_gemini", "src/golden_hour_saathi"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
 
 [build-system]
-requires = ["uv_build>=0.12.20,<0.13.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
