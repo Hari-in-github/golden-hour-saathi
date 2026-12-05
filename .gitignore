@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets: never commit keys or local settings
+cred.json
+*credentials*.json
+*-key.json
+*.key
+.env
+.env.*
+
+# Large slide files (the PDF of the deck is committed instead)
+*.pptx
+
+# Local outputs
+eval/recordings/
+*.log
