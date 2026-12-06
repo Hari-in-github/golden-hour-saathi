@@ -52,7 +52,7 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
               Golden-Hour District Funnel — {funnel?.district ?? "Lucknow"}
             </h2>
             <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-              Live crash-to-compensation conversion · BigQuery / Looker-ready schema
+              Every case from crash to compensation · sample district data for the demo
             </span>
           </div>
           <span className="pill green">
@@ -62,25 +62,17 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
 
         <div className="grid-5">
           {stages.map((st) => (
-            <div
-              key={st.label}
-              style={{
-                background: "#0b1324",
-                border: "1px solid var(--border)",
-                borderRadius: 11,
-                padding: 12,
-              }}
-            >
-              <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{st.label}</div>
-              <div style={{ fontSize: "1.6rem", fontWeight: 800, marginTop: 4 }}>{st.value}</div>
+            <div key={st.label} className="stat">
+              <div className="stat-label">{st.label}</div>
+              <div className="stat-value">{st.value}</div>
             </div>
           ))}
         </div>
 
         {funnel && funnel.station_bottlenecks.length > 0 && (
-          <div className="confirm-banner" style={{ borderColor: "var(--red)", background: "rgba(239,68,68,0.1)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: "0.86rem" }}>
-              <AlertCircle size={16} color="#fca5a5" />
+          <div className="alert-banner">
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <AlertCircle size={16} />
               Bottleneck Alert:{" "}
               {funnel.station_bottlenecks
                 .map(
@@ -98,7 +90,7 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
         <div className="card">
           <div className="card-title">
             <h3>
-              <Sparkles size={15} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--amber)" }} />
+              <Sparkles size={15} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--green)" }} />
               District Staff Copilot (answers from live case data)
             </h3>
             <span className="pill blue">Cited Guidelines</span>
@@ -123,16 +115,7 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
             </button>
           </div>
           {copilotResp && (
-            <div
-              style={{
-                marginTop: 12,
-                padding: 12,
-                borderRadius: 10,
-                background: "#090f1d",
-                border: "1px solid var(--border)",
-                fontSize: "0.86rem",
-              }}
-            >
+            <div className="answer-box">
               <div>{copilotResp.answer}</div>
               {copilotResp.at_risk_case_ids.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>

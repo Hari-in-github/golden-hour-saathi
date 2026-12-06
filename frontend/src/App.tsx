@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Headset, LayoutDashboard, PhoneOutgoing, Stethoscope, Wallet } from "lucide-react";
+import { Headset, LayoutDashboard, PhoneOutgoing, Stethoscope, Wallet } from "lucide-react";
 import { api } from "./api";
 import { CaseJourney } from "./components/CaseJourney";
+import { Logo } from "./components/Logo";
 import { BystanderScreen } from "./screens/BystanderScreen";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DeskCopilotScreen } from "./screens/DeskCopilotScreen";
@@ -84,11 +85,11 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">
-            <Activity size={19} />
+            <Logo size={38} />
           </div>
           <div>
             <h1>Golden Hour Saathi</h1>
-            <span>From roadside rescue to claim, in every language</span>
+            <span>From the roadside to recovery</span>
           </div>
         </div>
 
