@@ -17,7 +17,8 @@ class AgentCard(BaseModel):
     languages: list[str]
     capabilities: list[str]
     a2a_protocol_version: str = "0.2"
-    registered_in_gemini_enterprise: bool = True
+    # Not registered yet: registration needs a Gemini Enterprise Standard or Plus app (see README).
+    registered_in_gemini_enterprise: bool = False
 
 
 class A2AHandoffEnvelope(BaseModel):
@@ -80,7 +81,7 @@ def get_agent_registry() -> list[AgentCard]:
         ),
         AgentCard(
             agent_id="saathi-staff-copilot",
-            name="Gemini Enterprise District & Hospital Copilot",
+            name="District & Hospital Copilot",
             role=RoleAgent.STAFF_COPILOT,
             description=(
                 "Natural-language analytics & policy copilot for hospital and district officials "
@@ -111,7 +112,7 @@ def build_a2a_handoff(
         case_id=case.case_id,
         actor_role=from_agent,
         action=f"a2a_handoff_to_{to_agent.value}",
-        detail=f"A2A handoff {envelope.handoff_id}: {from_agent.value} -> {to_agent.value} ({reason})",
+        detail=f"Agent handoff {envelope.handoff_id}: {from_agent.value} -> {to_agent.value} ({reason})",
         confirmed_by_human=True,
         metadata={"handoff_id": envelope.handoff_id, "payload": envelope.payload},
     )

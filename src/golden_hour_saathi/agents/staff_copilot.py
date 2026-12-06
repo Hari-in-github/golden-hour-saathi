@@ -16,7 +16,7 @@ class StaffCopilotResponse(BaseModel):
 
 
 class StaffCopilot:
-    """Gemini Enterprise-style natural-language Q&A over live district cases & grounded rules."""
+    """Rule-based Q&A over live district cases and grounded rules (no model call)."""
 
     def __init__(
         self,

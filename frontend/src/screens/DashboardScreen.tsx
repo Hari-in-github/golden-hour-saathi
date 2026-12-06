@@ -94,12 +94,12 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
       </div>
 
       <div className="grid-2">
-        {/* Gemini Enterprise Staff Copilot Q&A */}
+        {/* District staff copilot: answers computed from live case data */}
         <div className="card">
           <div className="card-title">
             <h3>
               <Sparkles size={15} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--amber)" }} />
-              Gemini Enterprise Staff Copilot (Grounded Q&amp;A)
+              District Staff Copilot (answers from live case data)
             </h3>
             <span className="pill blue">Cited Guidelines</span>
           </div>

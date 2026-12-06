@@ -1,0 +1,20 @@
+import type { VoiceMode } from "../audio/useVoiceSession";
+
+/** Shows which brain is answering. Anything other than live Gemini is shown in red. */
+export function VoiceModeBadge({ mode, detail }: { mode: VoiceMode; detail?: string }) {
+  if (mode === "gemini_live") {
+    return (
+      <span className="pill green" title={detail}>
+        Gemini Live{detail ? ` · ${detail}` : ""}
+      </span>
+    );
+  }
+  if (mode === "connecting") {
+    return <span className="pill amber">Connecting…</span>;
+  }
+  return (
+    <span className="pill red" title={detail}>
+      {mode === "simulator" ? "SIMULATOR · not Gemini" : "Gemini unavailable"}
+    </span>
+  );
+}

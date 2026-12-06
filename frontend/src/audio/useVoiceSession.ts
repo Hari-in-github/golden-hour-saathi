@@ -19,9 +19,12 @@ function base64ToInt16(b64: string): Int16Array {
   return new Int16Array(bytes.buffer);
 }
 
+export type VoiceMode = "connecting" | "gemini_live" | "simulator" | "error";
+
 export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: (c: AccidentCase) => void) {
   const [status, setStatus] = useState<"connecting" | "ready" | "closed">("connecting");
-  const [mode, setMode] = useState<"gemini_live" | "simulator">("simulator");
+  const [mode, setMode] = useState<VoiceMode>("connecting");
+  const [modeDetail, setModeDetail] = useState<string>("");
   const [micActive, setMicActive] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
@@ -90,9 +93,26 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as Record<string, unknown>;
       const type = msg.type as string;
+      const addSystem = (text: string) =>
+        setTranscripts((prev) => [
+          ...prev,
+          { id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString() },
+        ]);
       if (type === "session_ready") {
         setStatus("ready");
-        setMode((msg.mode as "gemini_live" | "simulator") ?? "simulator");
+        const m = (msg.mode as VoiceMode) ?? "simulator";
+        setMode(m);
+        setModeDetail(m === "gemini_live" ? String(msg.model ?? "") : String(msg.reason ?? ""));
+        if (m === "simulator") addSystem(`SIMULATOR (scripted, not Gemini): ${msg.reason ?? ""}`);
+      } else if (type === "session_error") {
+        setMode("error");
+        setModeDetail(String(msg.message ?? ""));
+        addSystem(`Voice agent unavailable: ${msg.message ?? ""}`);
+      } else if (type === "latency") {
+        setLastLatencyMs(msg.latency_ms as number);
+      } else if (type === "tool_call") {
+        const st = msg.status ? ` → ${msg.status}` : "";
+        addSystem(`Tool: ${msg.name}${st} (${msg.ms} ms)`);
       } else if (type === "audio_delta") {
         playPcm24k(msg.data_b64 as string, (msg.sample_rate as number) || 24000);
       } else if (type === "interrupted") {
@@ -111,9 +131,19 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         if (lat !== null) {
           setLastLatencyMs(lat);
         }
-        setTranscripts((prev) => [
+        const turnId = msg.turn_id as string | undefined;
+        setTranscripts((prev) => {
+          const last = prev[prev.length - 1];
+          if (turnId && last && last.turnId === turnId) {
+            return [
+              ...prev.slice(0, -1),
+              { ...last, text: last.text + (msg.text as string), latencyMs: lat ?? last.latencyMs },
+            ];
+          }
+          return [
           ...prev,
           {
+            turnId,
             id: `${Date.now()}-${Math.random()}`,
             speaker: msg.speaker as "user" | "agent",
             text: msg.text as string,
@@ -122,7 +152,8 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
             latencyMs: lat ?? undefined,
             timestamp: new Date().toLocaleTimeString(),
           },
-        ]);
+        ];
+        });
       } else if (type === "pending_confirmation") {
         setPendingAction(msg.action as PendingAction);
       } else if (type === "action_confirmed") {
@@ -138,7 +169,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         ]);
       } else if (type === "a2a_handoff") {
         const h = msg.handoff as { from_agent: string; to_agent: string; reason: string };
-        setLastHandoff(`A2A: ${h.from_agent} → ${h.to_agent} (${h.reason})`);
+        setLastHandoff(`Handoff: ${h.from_agent} → ${h.to_agent} (${h.reason})`);
       } else if (type === "case_updated" && msg.case) {
         onCaseUpdateRef.current?.(msg.case as AccidentCase);
       }
@@ -219,8 +250,8 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
           bargeIn();
         }
       } catch {
-        // Browser mic unavailable -> fall back to quick simulated voice turn
-        if (fallbackUtterance) {
+        // Browser mic unavailable: only the offline simulator may substitute a scripted turn
+        if (fallbackUtterance && mode === "simulator") {
           sendText(fallbackUtterance);
         }
       }
@@ -231,6 +262,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   return {
     status,
     mode,
+    modeDetail,
     micActive,
     speaking,
     lastLatencyMs,

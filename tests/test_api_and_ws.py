@@ -3,17 +3,32 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from golden_hour_saathi.api.main import create_app
+from golden_hour_saathi.config import get_settings
+
+DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+
+
+@pytest.fixture(autouse=True)
+def offline_settings(monkeypatch: pytest.MonkeyPatch):
+    """Tests never call the model: no credentials, scripted simulator allowed."""
+    monkeypatch.setenv("AI_MODE", "mock")
+    monkeypatch.setenv("ALLOW_SIMULATOR", "true")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def test_rest_lifecycle_and_dashboard(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "api.db", seed=True)
     with TestClient(app) as client:
-        index = client.get("/")
-        assert index.status_code == 200
-        assert "Golden Hour Saathi" in index.text
+        if DIST.exists():  # the web app is served only once it has been built
+            index = client.get("/")
+            assert index.status_code == 200
+            assert "Golden Hour Saathi" in index.text
 
         health = client.get("/api/health")
         assert health.status_code == 200
@@ -132,3 +147,13 @@ def test_voice_and_dashboard_websockets(tmp_path: Path) -> None:
             assert confirmed["type"] == "action_confirmed"
             assert confirmed["result"]["tx_id"].startswith("TX-")
             _ = desk_ws.receive_json()  # case_updated
+
+
+def test_failed_gemini_is_reported_not_simulated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALLOW_SIMULATOR", "false")
+    get_settings.cache_clear()
+    app = create_app(db_path=tmp_path / "nosim.db", seed=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/voice/desk_copilot/CASE-X") as ws:
+        msg = ws.receive_json()
+        assert msg["type"] == "session_error"
+        assert "credentials" in msg["message"]

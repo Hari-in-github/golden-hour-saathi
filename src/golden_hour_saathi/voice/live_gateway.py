@@ -5,28 +5,79 @@ import base64
 import contextlib
 import json
 import logging
+import math
 import time
 import uuid
+from array import array
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
-from google.auth.exceptions import GoogleAuthError
-from google.genai import errors as genai_errors
 from google.genai import types
 
-from golden_hour_saathi.agents.orchestrator import AgentOrchestrator
-from golden_hour_saathi.agents.role_agents import get_role_instruction
+from golden_hour_saathi.agents.orchestrator import AgentOrchestrator, _detect_language
+from golden_hour_saathi.agents.role_agents import build_live_tools, get_live_instruction
 from golden_hour_saathi.config import get_settings
 from golden_hour_saathi.domain.models import LanguageCode, RoleAgent
 from golden_hour_saathi.storage.repository import CaseRepository, VoiceTurnMetric
 
 logger = logging.getLogger(__name__)
 
+SPEECH_RMS_THRESHOLD = 600  # 16-bit PCM level above which a mic chunk counts as speech
+
+
+class _TurnClock:
+    """Measures one exchange: from the end of the speaker's speech to the agent's first audio."""
+
+    def __init__(self) -> None:
+        self.index = 0
+        self.last_speech_at: float | None = None
+        self.model_started = False
+        self.latency_ms: float | None = None
+        self.in_bytes = 0
+        self.out_bytes = 0
+        self.user_text = ""
+        self.previous_turn_end: float | None = None
+
+    def observe_mic(self, pcm: bytes) -> None:
+        self.in_bytes += len(pcm)
+        samples = array("h")
+        samples.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+        if samples and math.sqrt(sum(x * x for x in samples) / len(samples)) >= SPEECH_RMS_THRESHOLD:
+            self.last_speech_at = time.perf_counter()
+
+    def mark_speech_end(self) -> None:
+        self.last_speech_at = time.perf_counter()
+
+    def latency_since_speech(self) -> float | None:
+        # Only a reply to new speech counts: an agent's follow-up without new speech has no latency.
+        if self.last_speech_at is None:
+            return None
+        if self.previous_turn_end is not None and self.last_speech_at <= self.previous_turn_end:
+            return None
+        return round((time.perf_counter() - self.last_speech_at) * 1000, 1)
+
+    def next(self) -> None:
+        self.previous_turn_end = time.perf_counter()
+        self.index += 1
+        self.model_started = False
+        self.latency_ms = None
+        self.in_bytes = 0
+        self.out_bytes = 0
+        self.user_text = ""
+
+
+def _json_safe(value: Any) -> Any:
+    return json.loads(json.dumps(value, default=str))
+
 
 class LiveVoiceGateway:
-    """Bidirectional voice-to-voice WebSocket gateway using Gemini Live API + simulator fallback."""
+    """Voice-to-voice WebSocket gateway: browser audio <-> Gemini Live, with the role's tools.
+
+    The simulator runs only when explicitly allowed (ALLOW_SIMULATOR=true); otherwise a failed
+    Gemini connection is reported to the page, never replaced by scripted replies.
+    """
 
     def __init__(
         self,
@@ -51,22 +102,29 @@ class LiveVoiceGateway:
             return genai.Client(api_key=self.settings.gemini_api_key)
         return None
 
-    async def handle_websocket(
-        self,
-        websocket: WebSocket,
-        role: RoleAgent,
-        case_id: str,
-    ) -> None:
+    async def handle_websocket(self, websocket: WebSocket, role: RoleAgent, case_id: str) -> None:
         await websocket.accept()
         client = self._build_live_client()
+        reason = (
+            "No Google credentials found: set GOOGLE_APPLICATION_CREDENTIALS or run "
+            "'gcloud auth application-default login'."
+        )
         if client is not None:
             try:
                 await self._run_gemini_live_session(websocket, client, role, case_id)
                 return
-            except (genai_errors.APIError, GoogleAuthError, RuntimeError, ValueError, OSError) as exc:
-                logger.warning("Gemini Live connection unavailable (%s); using simulator mode", exc)
+            except WebSocketDisconnect:
+                return
+            except Exception as exc:  # any failure must be visible, never silently replaced
+                logger.exception("Gemini Live session failed")
+                reason = f"Gemini Live unavailable: {type(exc).__name__}: {str(exc)[:200]}"
 
-        await self._run_simulator_session(websocket, role, case_id)
+        if self.settings.allow_simulator:
+            await self._run_simulator_session(websocket, role, case_id, reason)
+            return
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"type": "session_error", "message": reason})
+            await websocket.close()
 
     async def _run_gemini_live_session(
         self,
@@ -75,12 +133,27 @@ class LiveVoiceGateway:
         role: RoleAgent,
         case_id: str,
     ) -> None:
+        toolkit = self.orchestrator.toolkit
+        tools = build_live_tools(toolkit, role, case_id)
+        tools_by_name = {fn.__name__: fn for fn in tools}
+        api_option = "VERTEX_AI" if self.settings.resolved_ai_mode() == "vertex" else "GEMINI_API"
+        declarations = [
+            types.FunctionDeclaration.from_callable_with_api_option(callable=fn, api_option=api_option)
+            for fn in tools
+        ]
         config = types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
             system_instruction=types.Content(
-                parts=[types.Part.from_text(text=get_role_instruction(role))]
+                parts=[types.Part.from_text(text=get_live_instruction(role, case_id))]
             ),
-            enable_affective_dialog=True,
+            tools=[types.Tool(function_declarations=declarations)],
+            # End the speaker's turn after a short pause so replies start quickly.
+            realtime_input_config=types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                    silence_duration_ms=self.settings.end_of_speech_silence_ms,
+                )
+            ),
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
         )
@@ -93,117 +166,196 @@ class LiveVoiceGateway:
                     "model": self.settings.live_model,
                     "role": role.value,
                     "case_id": case_id,
+                    "tools": list(tools_by_name),
                 }
             )
-            turn_start = time.perf_counter()
+            turn = _TurnClock()
+
+            async def run_tool(fc: types.FunctionCall) -> None:
+                name = fc.name or ""
+                args = dict(fc.args or {})
+                started = time.perf_counter()
+                try:
+                    safe = _json_safe(await tools_by_name[name](**args))
+                except Exception as exc:  # report the failure to the model and to the screen
+                    logger.exception("Tool %s failed", name)
+                    safe = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+                await session.send_tool_response(
+                    function_responses=[
+                        types.FunctionResponse(id=fc.id, name=name, response={"result": safe})
+                    ]
+                )
+                status = safe.get("status") if isinstance(safe, dict) else None
+                await websocket.send_json(
+                    {
+                        "type": "tool_call",
+                        "name": name,
+                        "args": _json_safe(args),
+                        "status": status,
+                        "ms": round((time.perf_counter() - started) * 1000, 1),
+                    }
+                )
+                if status == "awaiting_confirmation":
+                    case = await self.repo.get_case(case_id)
+                    pending = [a for a in (case.pending_actions if case else []) if not a.confirmed]
+                    if pending:
+                        await websocket.send_json(
+                            {"type": "pending_confirmation", "action": pending[-1].model_dump(mode="json")}
+                        )
+                elif name == "confirm_pending_action" and status not in ("no_pending_action", "error"):
+                    await websocket.send_json({"type": "action_confirmed", "result": safe})
+                await self._send_case_snapshot(websocket, case_id)
 
             async def receive_from_gemini() -> None:
-                nonlocal turn_start
-                async for msg in session.receive():
-                    server_content = getattr(msg, "server_content", None)
-                    if server_content is None:
-                        continue
-                    if getattr(server_content, "interrupted", False):
-                        await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
-                        continue
-                    model_turn = getattr(server_content, "model_turn", None)
-                    if model_turn and model_turn.parts:
-                        for part in model_turn.parts:
-                            inline = getattr(part, "inline_data", None)
-                            if inline and getattr(inline, "data", None):
-                                b64 = base64.b64encode(inline.data).decode("ascii")
-                                await websocket.send_json(
-                                    {"type": "audio_delta", "data_b64": b64, "sample_rate": 24000}
-                                )
-                            txt = getattr(part, "text", None)
-                            if txt:
-                                latency = round((time.perf_counter() - turn_start) * 1000, 1)
+                # session.receive() ends after each completed turn, so keep reading turn after turn.
+                while True:
+                    got_any = False
+                    async for msg in session.receive():
+                        got_any = True
+                        if msg.tool_call and msg.tool_call.function_calls:
+                            for fc in msg.tool_call.function_calls:
+                                await run_tool(fc)
+                        sc = msg.server_content
+                        if sc is None:
+                            continue
+                        if sc.interrupted:
+                            turn.model_started = False
+                            await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
+                            continue
+                        if sc.input_transcription and sc.input_transcription.text:
+                            turn.user_text += sc.input_transcription.text
+                            await websocket.send_json(
+                                {
+                                    "type": "transcript",
+                                    "speaker": "user",
+                                    "turn_id": f"u{turn.index}",
+                                    "text": sc.input_transcription.text,
+                                }
+                            )
+                        if sc.model_turn and sc.model_turn.parts:
+                            for part in sc.model_turn.parts:
+                                inline = part.inline_data
+                                if not (inline and inline.data):
+                                    continue
+                                if not turn.model_started:
+                                    turn.model_started = True
+                                    turn.latency_ms = turn.latency_since_speech()
+                                    if turn.latency_ms is not None:
+                                        await websocket.send_json(
+                                            {"type": "latency", "latency_ms": turn.latency_ms}
+                                        )
+                                turn.out_bytes += len(inline.data)
                                 await websocket.send_json(
                                     {
-                                        "type": "transcript",
-                                        "speaker": "agent",
-                                        "text": txt,
-                                        "latency_ms": latency,
+                                        "type": "audio_delta",
+                                        "data_b64": base64.b64encode(inline.data).decode("ascii"),
+                                        "sample_rate": 24000,
                                     }
                                 )
-                    out_tx = getattr(server_content, "output_transcription", None)
-                    if out_tx and getattr(out_tx, "text", None):
-                        latency = round((time.perf_counter() - turn_start) * 1000, 1)
-                        await self.repo.record_voice_metric(
-                            VoiceTurnMetric(
-                                metric_id=f"MET-{uuid.uuid4().hex[:8].upper()}",
-                                case_id=case_id,
-                                role=role.value,
-                                language="hi-en",
-                                latency_ms=latency,
-                                audio_minutes=0.25,
-                                cost_inr=round(0.25 * self.settings.live_audio_cost_per_min_inr, 2),
+                        if sc.output_transcription and sc.output_transcription.text:
+                            await websocket.send_json(
+                                {
+                                    "type": "transcript",
+                                    "speaker": "agent",
+                                    "turn_id": f"a{turn.index}",
+                                    "text": sc.output_transcription.text,
+                                    "latency_ms": turn.latency_ms,
+                                }
                             )
-                        )
-                        await websocket.send_json(
-                            {
-                                "type": "transcript",
-                                "speaker": "agent",
-                                "text": out_tx.text,
-                                "latency_ms": latency,
-                            }
-                        )
+                        if sc.turn_complete:
+                            await self._record_turn_metric(case_id, role, turn)
+                            turn.next()
+                    if not got_any:
+                        return
 
             recv_task = asyncio.create_task(receive_from_gemini())
             try:
                 while True:
-                    raw = await websocket.receive_text()
-                    payload = json.loads(raw)
+                    receive = asyncio.create_task(websocket.receive_text())
+                    done, _ = await asyncio.wait(
+                        {receive, recv_task}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if recv_task in done:
+                        receive.cancel()
+                        recv_task.result()  # surface a Gemini-side failure
+                        return
+                    payload = json.loads(receive.result())
                     msg_type = payload.get("type")
                     if msg_type == "audio_chunk":
-                        turn_start = time.perf_counter()
                         pcm_bytes = base64.b64decode(payload["data_b64"])
+                        turn.observe_mic(pcm_bytes)
                         await session.send_realtime_input(
                             audio=types.Blob(data=pcm_bytes, mime_type="audio/pcm;rate=16000")
                         )
                     elif msg_type == "user_text":
-                        turn_start = time.perf_counter()
-                        # Mirror through orchestrator tools to keep structured case state in sync
-                        res = await self.orchestrator.handle_turn(
-                            role=role,
-                            case_id=case_id,
-                            user_text=payload.get("text", ""),
-                            language=payload.get("language"),
-                            prefer_live_adk=False,
+                        text = payload.get("text", "")
+                        turn.mark_speech_end()
+                        turn.user_text += text
+                        await websocket.send_json(
+                            {
+                                "type": "transcript",
+                                "speaker": "user",
+                                "turn_id": f"t{time.time_ns()}",
+                                "text": text,
+                            }
                         )
                         await session.send_client_content(
-                            turns=types.Content(
-                                role="user",
-                                parts=[types.Part.from_text(text=payload.get("text", ""))],
-                            ),
+                            turns=types.Content(role="user", parts=[types.Part.from_text(text=text)]),
                             turn_complete=True,
                         )
-                        await self._emit_orchestrator_side_effects(websocket, res)
                     elif msg_type == "barge_in":
                         await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
                     elif msg_type == "confirm_action":
-                        exec_res = await self.orchestrator.toolkit.confirm_pending_action(
-                            case_id, payload.get("action_id")
+                        safe = _json_safe(
+                            await toolkit.confirm_pending_action(case_id, payload.get("action_id"))
                         )
-                        await websocket.send_json({"type": "action_confirmed", "result": exec_res})
+                        await websocket.send_json({"type": "action_confirmed", "result": safe})
                         await self._send_case_snapshot(websocket, case_id)
+                        turn.mark_speech_end()
+                        note = (
+                            "(Confirmed on screen; the action was executed with this result: "
+                            f"{json.dumps(safe)[:1500]}. Tell me briefly that it is done.)"
+                        )
+                        await session.send_client_content(
+                            turns=types.Content(role="user", parts=[types.Part.from_text(text=note)]),
+                            turn_complete=True,
+                        )
             except WebSocketDisconnect:
                 pass
             finally:
                 recv_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await recv_task
+
+    async def _record_turn_metric(self, case_id: str, role: RoleAgent, turn: _TurnClock) -> None:
+        if turn.latency_ms is None and turn.out_bytes == 0:
+            return
+        minutes = turn.in_bytes / (16000 * 2 * 60) + turn.out_bytes / (24000 * 2 * 60)
+        await self.repo.record_voice_metric(
+            VoiceTurnMetric(
+                metric_id=f"MET-{uuid.uuid4().hex[:8].upper()}",
+                case_id=case_id,
+                role=role.value,
+                language=_detect_language(turn.user_text).value,
+                latency_ms=turn.latency_ms or 0.0,
+                audio_minutes=round(minutes, 4),
+                cost_inr=round(minutes * self.settings.live_audio_cost_per_min_inr, 4),
+            )
+        )
 
     async def _run_simulator_session(
         self,
         websocket: WebSocket,
         role: RoleAgent,
         case_id: str,
+        reason: str = "",
     ) -> None:
+        """Offline rehearsal mode (ALLOW_SIMULATOR=true only): scripted, rule-based, not Gemini."""
         await websocket.send_json(
             {
                 "type": "session_ready",
                 "mode": "simulator",
+                "reason": reason,
                 "role": role.value,
                 "case_id": case_id,
             }

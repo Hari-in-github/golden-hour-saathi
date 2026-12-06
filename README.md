@@ -40,40 +40,62 @@ cd frontend
 cmd /c npm run dev
 ```
 
-### 3. Optional: Enable live Vertex AI / Gemini Live API audio
+### 3. Connect Gemini (required for the real voice agents)
 
-By default (`AI_MODE=auto`), if no credentials are configured locally, Golden Hour Saathi runs in **Simulator + Deterministic ADK mode** so every workflow, WebSocket stream, read-back confirmation, and clock works offline.
-
-To connect live **Gemini Live API** voice-to-voice and **ADK** models:
+The voice agents run on the **Gemini Live API** (`gemini-3.8-live`, Vertex AI, `us-central1`; verified on
+project `gen-lang-client-0749070309`). Gemini calls the role's tools itself: opening the PM-RAHAT case,
+sending eDAR, recording the police confirmation. Every change waits for a spoken "haan" (read-back first).
 
 ```powershell
-# Option A: Vertex AI Application Default Credentials or Service Account
-$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\path\to\cred.json"
-$env:GOOGLE_CLOUD_PROJECT = "gen-lang-client-0749070309"
-$env:GOOGLE_CLOUD_LOCATION = "global"
-
-# Option B: Gemini Developer API key
-$env:GEMINI_API_KEY = "your-api-key"
+# Option A: Application Default Credentials (preferred)
+gcloud auth application-default login
+# Option B: a service-account key kept OUTSIDE git
+$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\path	o\cred.json"
 ```
+
+Without credentials the voice screens say **"Gemini unavailable"** in red; nothing is faked. For offline
+rehearsal only, `$env:ALLOW_SIMULATOR = "true"` enables a scripted, rule-based simulator, shown as
+**"SIMULATOR · not Gemini"**. Never record the demo in that mode.
+
+Settings (environment variables or `.env`): `LIVE_MODEL`, `GOOGLE_CLOUD_LOCATION`, `END_OF_SPEECH_SILENCE_MS`
+(default 500), `ALLOW_SIMULATOR` (default false).
 
 Never commit service-account keys (`cred.json` and `.env*` are ignored by `.gitignore`).
 
 ## Verify & Evaluate
 
 ```powershell
-uv run python -m pytest -v
+uv run python -m pytest -v          # offline: never calls Gemini
 uv run python -m ruff check src tests eval
 uv run python eval/run_eval.py
 ```
 
+Live end-to-end check with real speech (paid Gemini calls). Start the app with credentials, then:
+
+```powershell
+uv run python eval/live_e2e.py
+```
+
+Gemini speaks each scripted caller line (Hindi/Hinglish) and that audio is streamed into the bystander,
+desk and police voice sessions. The script prints what each agent heard, said and did, the reply latency,
+and checks the case state (112 + hospital alert, PM-RAHAT case, eDAR, Tamil no-deposit notice, police
+confirmation). Agent replies are saved as WAV files in `eval/recordings/`.
+
+**What is real and what is mocked:** Gemini Live voice, tool calling, the confirm-first gate, rules and
+clocks are real. TMS 2.0, eDAR, SHA and the hospital list are mocks with the same shape as the real
+systems. The agents are **not** registered in Gemini Enterprise: that needs a Gemini Enterprise Standard or
+Plus app (a 30-day Plus trial exists); until then the agent cards say `registered_in_gemini_enterprise: false`.
+Reply latency is measured from the end of the speaker's speech to the agent's first audio, including tool
+calls.
+
 ## Cloud Run deployment
 
 ```bash
-gcloud run deploy golden-hour-saathi \
-  --source . \
-  --region asia-south1 \
-  --allow-unauthenticated
+gcloud run deploy golden-hour-saathi   --source .   --region us-central1   --allow-unauthenticated   --timeout 3600 --session-affinity --min-instances 1
 ```
+
+On Cloud Run the service account provides credentials (grant it the Vertex AI User role); no key file goes
+into the image.
 
 ## Idea submission
 

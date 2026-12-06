@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { CheckCircle2, Clock, FileCheck2, ShieldAlert, Stethoscope, Wallet } from "lucide-react";
+import { CheckCircle2, Clock, FileCheck2, Mic, MicOff, ShieldAlert, Stethoscope, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
 interface Props {
@@ -18,6 +19,11 @@ export function DeskCopilotScreen({ caseDetail, onRefreshCase, onCaseUpdated }: 
 
   const {
     status,
+    mode,
+    modeDetail,
+    micActive,
+    lastLatencyMs,
+    toggleMic,
     transcripts,
     pendingAction,
     lastHandoff,
@@ -32,9 +38,9 @@ export function DeskCopilotScreen({ caseDetail, onRefreshCase, onCaseUpdated }: 
   const compRoutes = caseDetail?.compensation_routes ?? [];
 
   const handleConfirm = async (actionId?: string) => {
+    // One confirmation path: the voice session executes it and tells the agent.
     confirmPending(actionId);
-    await api.confirmAction(caseId, actionId);
-    await onRefreshCase(caseId);
+    window.setTimeout(() => void onRefreshCase(caseId), 800);
   };
 
   const handleAdvanceClock = async (payload: {
@@ -59,6 +65,12 @@ export function DeskCopilotScreen({ caseDetail, onRefreshCase, onCaseUpdated }: 
               <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
                 Case {caseId} · Read-back before every action · Session {status}
               </span>
+              <div style={{ display: "flex", gap: 8, marginTop: 6, alignItems: "center" }}>
+                <VoiceModeBadge mode={mode} detail={modeDetail} />
+                <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 1000 ? "green" : "amber"}`}>
+                  {lastLatencyMs !== null ? `Reply in ${(lastLatencyMs / 1000).toFixed(2)} s` : "Latency: speak to measure"}
+                </span>
+              </div>
             </div>
             <select
               className="select"
@@ -72,6 +84,12 @@ export function DeskCopilotScreen({ caseDetail, onRefreshCase, onCaseUpdated }: 
             </select>
           </div>
 
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            <button className={`btn ${micActive ? "danger" : "primary"}`} onClick={() => toggleMic()}>
+              {micActive ? <MicOff size={16} /> : <Mic size={16} />}
+              {micActive ? "Stop mic" : "Speak hands-free (live mic)"}
+            </button>
+          </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
             <button
               className="btn sm"

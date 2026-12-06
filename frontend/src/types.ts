@@ -260,4 +260,5 @@ export interface TranscriptItem {
   citations?: string[];
   latencyMs?: number;
   timestamp: string;
+  turnId?: string;
 }

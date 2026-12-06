@@ -114,8 +114,8 @@ export function App() {
 
         <div className="topbar-meta">
           <span className="pill amber">Case: {activeCaseId}</span>
-          <span className={`pill ${aiMode === "mock" ? "blue" : "green"}`}>
-            AI: {aiMode === "mock" ? "Simulator + ADK" : aiMode}
+          <span className={`pill ${aiMode === "mock" ? "red" : "green"}`}>
+            AI: {aiMode === "mock" ? "No Gemini credentials" : `Gemini on ${aiMode === "vertex" ? "Vertex AI" : "Gemini API"}`}
           </span>
         </div>
       </header>

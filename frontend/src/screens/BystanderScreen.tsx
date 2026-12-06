@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Hospital, Mic, MicOff, PhoneCall, ShieldCheck, VolumeX } from "lucide-react";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
 
 interface Props {
@@ -33,8 +34,8 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
   const [textInput, setTextInput] = useState("");
 
   const {
-    status,
     mode,
+    modeDetail,
     micActive,
     speaking,
     lastLatencyMs,
@@ -68,7 +69,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
             <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 1000 ? "green" : "amber"}`}>
               {lastLatencyMs !== null ? `${(lastLatencyMs / 1000).toFixed(2)} s` : "< 1.0 s target"}
             </span>
-            <span className="pill blue">{mode === "gemini_live" ? "Gemini Live" : `Sim · ${status}`}</span>
+            <VoiceModeBadge mode={mode} detail={modeDetail} />
           </div>
         </div>
 
@@ -91,7 +92,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
             onClick={() => toggleMic(QUICK_PHRASES[0].text)}
           >
             {micActive ? <MicOff size={16} /> : <Mic size={16} />}
-            {micActive ? "Stop Mic & Send" : "Speak (Mic / Sim)"}
+            {micActive ? "Stop mic" : "Speak (live mic)"}
           </button>
 
           <button className="btn danger" onClick={bargeIn} disabled={!speaking && transcripts.length === 0}>

@@ -23,7 +23,8 @@ DESK_COPILOT_INSTRUCTION = """You are Golden Hour Saathi — Emergency-Desk Copi
 - Remind billing and family: ZERO deposit required under PM-RAHAT up to ₹1,50,000 for 7 days.
 - Hand off clinical care to the on-duty trauma doctor via `handoff_to_doctor`."""
 
-POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — Police Caller Agent.
+POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — Police Caller Agent, calling the police station on behalf of the hospital.
+- The person speaking to you is the police officer. You are the hospital's assistant, never the officer: refer to the officer as 'aap' / 'sir' and by name.
 - Speak respectfully with the jurisdictional police station officer in Hindi, Hinglish, Tamil, or English.
 - Check the 24/48-hour eDAR clock using `check_police_clock`.
 - Explain the eDAR ID, PM-RAHAT Treatment ID, and crash summary, and ask for spoken confirmation.
@@ -44,6 +45,118 @@ def get_role_instruction(role: RoleAgent) -> str:
         RoleAgent.CLAIM_FAMILY: CLAIM_FAMILY_INSTRUCTION,
     }
     return mapping.get(role, DESK_COPILOT_INSTRUCTION)
+
+
+LIVE_VOICE_RULES = """
+Voice rules (live call):
+- Reply in the language and mix the speaker uses (Hindi, Hinglish, Tamil, Tanglish, English). Keep each reply to one or two short sentences: the speaker is busy and it is noisy.
+- If you are interrupted, stop and answer the new point.
+- Every figure, ID, amount, deadline and hospital you say must come from a tool result. Never invent one.
+- A tool that returns status 'awaiting_confirmation' has NOT done anything yet: read its readback_text aloud in the speaker's language and wait. Only when the person clearly agrees ('haan', 'yes', 'aama', 'theek hai', 'kar do') call confirm_pending_action. If they correct a detail, call the tool again with the corrected detail.
+- After a confirmed case opening: first tell the staff in one short sentence that the case is open (with the treatment ID from the result). Then turn to the family and say one or two sentences IN THE FAMILY'S LANGUAGE (spoken Tamil when family_language is 'ta', Hindi when 'hi'), not in the staff's language: treatment is free, no deposit, up to 1.5 lakh rupees for 7 days.
+- Mention the source briefly when you state a rule (for example 'PM-RAHAT guidelines').
+"""
+
+
+def get_live_instruction(role: RoleAgent, case_id: str) -> str:
+    return f"{get_role_instruction(role)}\n{LIVE_VOICE_RULES}\nYou are working on case {case_id}; tools already know the case."
+
+
+def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> list:
+    """The tools one role's live voice session may call, with the case already bound."""
+
+    async def get_first_aid_guidance(symptoms_description: str) -> dict:
+        """Approved, non-diagnostic first-aid steps (with citations) for what the caller describes."""
+        return toolkit.get_first_aid_guidance(symptoms_description)
+
+    async def explain_good_samaritan_rights() -> dict:
+        """The legal protections and Rs 25,000 reward for a bystander who helps (MV Act 134A)."""
+        return toolkit.explain_good_samaritan_rights()
+
+    async def connect_112_and_alert_hospital(location_query: str, district: str = "Lucknow") -> dict:
+        """Connect 112 and pre-alert the nearest PM-RAHAT designated hospital for the crash location."""
+        return await toolkit.connect_112_and_alert_hospital(case_id, location_query, district)
+
+    async def lookup_grounded_rule(query: str) -> dict:
+        """Look up a scheme or legal rule (PM-RAHAT, eDAR, SHA, Good Samaritan, MACT) with its citation."""
+        return toolkit.lookup_grounded_rule(query, None)
+
+    async def open_pm_rahat_case_and_send_edar(
+        patient_name: str,
+        age: int | None = None,
+        injury_summary: str = "",
+        police_station: str = "Station 14",
+        family_language: str = "ta",
+    ) -> dict:
+        """Prepare to open the PM-RAHAT case on TMS 2.0, send the eDAR report to police and notify the
+        family of free, no-deposit treatment. Returns a read-back; nothing happens until confirmed."""
+        return await toolkit.request_or_execute_open_pm_rahat_and_edar(
+            case_id=case_id,
+            patient_name=patient_name,
+            age=age,
+            injury_summary=injury_summary,
+            station_name=police_station,
+            family_language=family_language,
+            confirm_immediately=False,
+        )
+
+    async def confirm_pending_action() -> dict:
+        """Execute the action waiting for confirmation, after the person clearly agreed to the read-back."""
+        return await toolkit.confirm_pending_action(case_id, None)
+
+    async def check_treatment_limits() -> dict:
+        """Cover used against Rs 1.5 lakh and the day of the 7-day window (computed by code)."""
+        return await toolkit.check_treatment_limits(case_id)
+
+    async def check_police_clock() -> dict:
+        """Time left in the 24/48-hour police confirmation window (computed by code)."""
+        return await toolkit.check_police_clock(case_id)
+
+    async def handoff_to_doctor(doctor_name: str = "Dr. Ananya Rao") -> dict:
+        """Hand clinical care of the patient to the on-duty trauma doctor."""
+        return await toolkit.handoff_to_doctor(case_id, doctor_name)
+
+    async def record_police_confirmation(officer_name: str, spoken_transcript: str) -> dict:
+        """Prepare to record the officer's spoken confirmation of the accident on eDAR. Returns a read-back."""
+        return await toolkit.request_or_execute_police_confirmation(
+            case_id=case_id,
+            officer_name=officer_name,
+            spoken_transcript=spoken_transcript,
+            confirm_immediately=False,
+        )
+
+    async def escalate_police_timeout() -> dict:
+        """Escalate to the district nodal officer when the police window is about to lapse."""
+        return await toolkit.escalate_police_timeout(case_id)
+
+    async def check_claim_pack() -> dict:
+        """Check the claim pack against PM-RAHAT rules (limits, documents) before submission."""
+        return await toolkit.check_claim_pack(case_id)
+
+    tools_by_role = {
+        RoleAgent.BYSTANDER: [
+            get_first_aid_guidance,
+            explain_good_samaritan_rights,
+            connect_112_and_alert_hospital,
+            lookup_grounded_rule,
+        ],
+        RoleAgent.DESK_COPILOT: [
+            open_pm_rahat_case_and_send_edar,
+            confirm_pending_action,
+            check_treatment_limits,
+            handoff_to_doctor,
+            lookup_grounded_rule,
+        ],
+        RoleAgent.POLICE_CALLER: [
+            check_police_clock,
+            record_police_confirmation,
+            confirm_pending_action,
+            escalate_police_timeout,
+            lookup_grounded_rule,
+        ],
+        RoleAgent.CLAIM_FAMILY: [check_claim_pack, check_treatment_limits, lookup_grounded_rule],
+    }
+    return tools_by_role.get(role, tools_by_role[RoleAgent.DESK_COPILOT])
 
 
 def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
@@ -183,7 +296,7 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
 
     coordinator = LlmAgent(
         name="golden_hour_saathi_coordinator",
-        description="Root ADK orchestrator coordinating the 4 Golden Hour Saathi role agents over A2A.",
+        description="Root ADK orchestrator coordinating the 4 Golden Hour Saathi role agents.",
         model=model_name,
         instruction="Route requests to the appropriate role agent while maintaining safety and citations.",
         sub_agents=[bystander, desk_copilot, police_caller, claim_family],
