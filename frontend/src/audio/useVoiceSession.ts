@@ -40,6 +40,8 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const playbackCursorRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  // Sources the agent's tools used since the caller last spoke: shown once, under the agent's reply.
+  const replySourcesRef = useRef<string[]>([]);
   const onCaseUpdateRef = useRef(onCaseUpdate);
   onCaseUpdateRef.current = onCaseUpdate;
 
@@ -114,9 +116,28 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         setLastLatencyMs(msg.latency_ms as number);
       } else if (type === "tool_call") {
         const status = (msg.status as string | null) ?? null;
-        addSystem(plainAction(msg.name as string, status), {
-          citations: (msg.citations as string[] | undefined) ?? [],
-          detail: `${msg.name}(${JSON.stringify(msg.args ?? {})})${status ? ` → ${status}` : ""} · ${msg.ms} ms`,
+        const cites = (msg.citations as string[] | undefined) ?? [];
+        const text = plainAction(msg.name as string, status);
+        const detail = `${msg.name}(${JSON.stringify(msg.args ?? {})})${status ? ` → ${status}` : ""} · ${msg.ms} ms`;
+        const sources = Array.from(new Set([...replySourcesRef.current, ...cites]));
+        replySourcesRef.current = sources;
+        setTranscripts((prev) => {
+          const next = [...prev];
+          // The same action twice in a row is one line.
+          const last = next[next.length - 1];
+          if (last && last.speaker === "system" && last.text === text) {
+            next[next.length - 1] = { ...last, detail: `${last.detail ?? ""}\n${detail}`, citations: Array.from(new Set([...(last.citations ?? []), ...cites])) };
+          } else {
+            next.push({ id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), citations: cites, detail });
+          }
+          // An agent reply already under way in this exchange carries the sources too.
+          for (let i = next.length - 1; i >= 0 && next[i].speaker !== "user"; i -= 1) {
+            if (next[i].speaker === "agent") {
+              next[i] = { ...next[i], sources };
+              break;
+            }
+          }
+          return next;
         });
       } else if (type === "audio_delta") {
         playPcm24k(msg.data_b64 as string, (msg.sample_rate as number) || 24000);
@@ -137,20 +158,33 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
           setLastLatencyMs(lat);
         }
         const turnId = msg.turn_id as string | undefined;
+        const speaker = msg.speaker as "user" | "agent";
+        if (speaker === "user") replySourcesRef.current = [];
+        const sources = speaker === "agent" ? replySourcesRef.current : [];
         setTranscripts((prev) => {
           const last = prev[prev.length - 1];
           if (turnId && last && last.turnId === turnId) {
             return [
               ...prev.slice(0, -1),
-              { ...last, text: last.text + (msg.text as string), latencyMs: lat ?? last.latencyMs },
+              { ...last, text: last.text + (msg.text as string), latencyMs: lat ?? last.latencyMs, sources: speaker === "agent" ? sources : last.sources },
             ];
+          }
+          // The agent pausing for a tool mid-answer is still one reply: continue the bubble before the action lines.
+          if (speaker === "agent") {
+            let i = prev.length - 1;
+            while (i >= 0 && prev[i].speaker === "system") i -= 1;
+            if (i >= 0 && prev[i].speaker === "agent") {
+              const merged = { ...prev[i], text: `${prev[i].text.trimEnd()} ${(msg.text as string).trimStart()}`, turnId, sources };
+              return [...prev.slice(0, i), merged, ...prev.slice(i + 1)];
+            }
           }
           return [
           ...prev,
           {
             turnId,
             id: `${Date.now()}-${Math.random()}`,
-            speaker: msg.speaker as "user" | "agent",
+            speaker,
+            sources,
             text: msg.text as string,
             language: msg.language as string | undefined,
             citations: (msg.citations as string[] | undefined) ?? [],

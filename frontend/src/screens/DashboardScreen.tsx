@@ -54,7 +54,7 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
               <BarChart3 size={16} style={{ verticalAlign: "middle", marginRight: 6 }} />
               {funnel?.district ?? "Lucknow"} district: from crash to recovery
             </h2>
-            <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+            <span className="small muted">
               Every case, stage by stage · sample district data for the demo
             </span>
           </div>

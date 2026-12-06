@@ -271,6 +271,7 @@ export interface TranscriptItem {
   timestamp: string;
   turnId?: string;
   detail?: string;
+  sources?: string[];
 }
 
 export type PoliceStatus = "not_requested" | "pending" | "confirmed" | "info_requested" | "rejected" | "timed_out";

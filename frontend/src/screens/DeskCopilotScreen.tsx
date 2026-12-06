@@ -5,6 +5,7 @@ import { useVoiceSession } from "../audio/useVoiceSession";
 import { CallStrip } from "../components/CallStrip";
 import { CaseStatusPanel } from "../components/CaseStatusPanel";
 import { actionLabel, languageName } from "../components/caseStatus";
+import { ReplySource } from "../components/ReplySource";
 import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
@@ -162,6 +163,7 @@ export function DeskCopilotScreen({
                     {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
                   </div>
                   <div>{item.text}</div>
+                  {item.speaker === "agent" && <ReplySource sources={item.sources} />}
                 </div>
               )
             )}

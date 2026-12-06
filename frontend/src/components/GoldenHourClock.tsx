@@ -29,7 +29,7 @@ export function GoldenHourClock({ crashTime, admittedAt }: { crashTime?: string;
   const inHour = elapsedMin <= GOLDEN_MIN;
   const tone = admitted ? (inHour ? "safe" : "late") : elapsedMin < 40 ? "running" : inHour ? "closing" : "late";
   const frac = Math.min(1, elapsedMin / GOLDEN_MIN);
-  const r = 17;
+  const r = 24;
   const circ = 2 * Math.PI * r;
 
   let big: string;
@@ -48,16 +48,16 @@ export function GoldenHourClock({ crashTime, admittedAt }: { crashTime?: string;
 
   return (
     <div className={`gh-clock ${tone}`} role="timer" aria-label={`Golden hour: ${big}, ${small}`}>
-      <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
-        <circle cx="22" cy="22" r={r} className="gh-track" />
+      <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
+        <circle cx="29" cy="29" r={r} className="gh-track" />
         <circle
-          cx="22"
-          cy="22"
+          cx="29"
+          cy="29"
           r={r}
           className="gh-fill"
           strokeDasharray={circ}
           strokeDashoffset={circ * (1 - frac)}
-          transform="rotate(-90 22 22)"
+          transform="rotate(-90 29 29)"
         />
       </svg>
       <div className="gh-text">

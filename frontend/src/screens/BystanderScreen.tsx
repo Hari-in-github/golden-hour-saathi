@@ -3,6 +3,7 @@ import { AlertTriangle, Ambulance, Hospital, Mic, MicOff, Phone, Send, ShieldChe
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { CallStrip } from "../components/CallStrip";
 import { useNow } from "../components/GoldenHourClock";
+import { ReplySource } from "../components/ReplySource";
 import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
@@ -86,6 +87,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
                     {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
                   </div>
                   <div>{item.text}</div>
+                  {item.speaker === "agent" && <ReplySource sources={item.sources} />}
                 </div>
               )
             )}

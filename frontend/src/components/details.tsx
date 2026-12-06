@@ -75,3 +75,8 @@ export function plainAction(name: string, status: string | null): string {
   if (status === "error") return "That step didn't work; the agent will say what to do next";
   return (PLAIN[name] ?? (() => "Took an action on the case"))(status);
 }
+
+/** "Approved Trauma First-Aid Protocol §3-§4" -> "Approved Trauma First-Aid Protocol", each name once. */
+export function sourceNames(citations: string[]): string[] {
+  return Array.from(new Set(citations.map((c) => c.replace(/\s*§.*$/, "").trim()).filter(Boolean)));
+}
