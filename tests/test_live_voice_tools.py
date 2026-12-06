@@ -26,6 +26,24 @@ async def test_desk_voice_tools_open_case_only_after_confirmation(tmp_path: Path
     assert case is not None and case.treatment.no_deposit_notified_family
 
 
+
+async def test_family_language_is_asked_never_assumed(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "t.db")
+    await repo.init()
+    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.DESK_COPILOT, "CASE-V9")}
+
+    asked = await tools["register_patient_on_tms"](patient_name="Arjun", age=29)
+    assert asked["status"] == "needs_information" and asked["missing"] == ["family_language"]
+    odd = await tools["register_patient_on_tms"](patient_name="Arjun", age=29, family_language="klingon")
+    assert odd["status"] == "needs_information"
+
+    told = await tools["register_patient_on_tms"](patient_name="Arjun", age=29, family_language="hindi")
+    assert "Tell the family in Hindi" in told["readback_text"]
+    done = await tools["confirm_pending_action"]()
+    assert done["family_language"] == "Hindi"
+    case = await repo.get_case("CASE-V9")
+    assert case is not None and case.treatment.family_notice_language == "hi"
+
 def test_turn_clock_measures_from_end_of_speech() -> None:
     clock = _TurnClock()
     silence = b"\x00\x00" * 1600
@@ -50,11 +68,11 @@ async def test_unidentified_patient_and_declared_severity(tmp_path: Path) -> Non
     await repo.init()
     tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.DESK_COPILOT, "CASE-U1")}
 
-    refused = await tools["register_patient_on_tms"](life_threatening=True)
-    assert refused["status"] == "needs_information"  # the agent may not declare severity itself
+    refused = await tools["register_patient_on_tms"](life_threatening=True, family_language="hindi")
+    assert refused["status"] == "needs_information" and "declared" in refused["message"]  # severity is not ours
 
     await tools["register_patient_on_tms"](
-        age=30, age_is_estimate=True, gender="male",
+        age=30, age_is_estimate=True, gender="male", family_language="hindi",
         life_threatening=True, life_threatening_declared_by="Dr. Rao (hospital administrator)",
     )
     await tools["confirm_pending_action"]()

@@ -269,7 +269,14 @@ class AgentOrchestrator:
                 age_match = re.search(r"\b(\d{2})\b", user_text)
                 patient_name = name_match.group(1) if name_match else None
                 age = int(age_match.group(1)) if age_match else (case.patient.age or 35)
-                fam_lang = "ta" if "tamil" in lower else ("hi" if "hindi" in lower else case.patient.family_language.value)
+                # The family's language as staff said it; otherwise the one already on the case; otherwise the
+                # staff's own language. The read-back names it, so staff can correct it.
+                fam_lang = (
+                    "ta" if "tamil" in lower
+                    else "hi" if "hindi" in lower
+                    else "en" if "english" in lower
+                    else (case.patient.family_language or case.caller_language).value
+                )
                 req = await self.toolkit.request_or_execute_open_pm_rahat_and_edar(
                     case_id=case.case_id,
                     patient_name=patient_name,

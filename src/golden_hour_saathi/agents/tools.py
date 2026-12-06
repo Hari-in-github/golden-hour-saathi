@@ -66,6 +66,37 @@ def _parse_language(lang: str | LanguageCode) -> LanguageCode:
     return mapping.get(normalized, LanguageCode.HINGLISH)
 
 
+_KNOWN_LANGUAGES = {
+    "hi": LanguageCode.HINDI,
+    "hindi": LanguageCode.HINDI,
+    "ta": LanguageCode.TAMIL,
+    "tamil": LanguageCode.TAMIL,
+    "hi-en": LanguageCode.HINGLISH,
+    "hinglish": LanguageCode.HINGLISH,
+    "bho": LanguageCode.BHOJPURI,
+    "bhojpuri": LanguageCode.BHOJPURI,
+    "en": LanguageCode.ENGLISH,
+    "english": LanguageCode.ENGLISH,
+}
+
+LANGUAGE_NAMES = {
+    LanguageCode.HINDI: "Hindi",
+    LanguageCode.TAMIL: "Tamil",
+    LanguageCode.HINGLISH: "Hinglish",
+    LanguageCode.BHOJPURI: "Bhojpuri",
+    LanguageCode.ENGLISH: "English",
+}
+
+
+def _known_language(lang: str | LanguageCode | None) -> LanguageCode | None:
+    """The language named, or None when none was given or it is not one the family notice can be sent in."""
+    if isinstance(lang, LanguageCode):
+        return lang
+    if not lang:
+        return None
+    return _KNOWN_LANGUAGES.get(lang.strip().lower())
+
+
 class CaseToolkit:
     """Safety-gated tools shared by ADK agents, Voice Live gateway, and REST endpoints."""
 
@@ -342,7 +373,7 @@ class CaseToolkit:
         age: int | None = None,
         injury_summary: str = "",
         station_name: str = "Station 14",
-        family_language: str = "ta",
+        family_language: str | None = None,
         initial_spend_inr: int = 18_400,
         confirm_immediately: bool = False,
         life_threatening: bool = False,
@@ -351,7 +382,18 @@ class CaseToolkit:
         gender: str | None = None,
     ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
-        lang = _parse_language(family_language)
+        lang = _known_language(family_language) or case.patient.family_language
+        if lang is None:
+            unknown = f" '{family_language}' is not a language the family notice can be sent in." if family_language else ""
+            return {
+                "status": "needs_information",
+                "missing": ["family_language"],
+                "message": (
+                    f"The family's language is not known.{unknown} Ask the staff which language the family speaks "
+                    "(Hindi, Tamil, Hinglish, Bhojpuri or English). If no one knows, use the language the staff "
+                    "are speaking now; the read-back names it so they can correct it."
+                ),
+            }
         if life_threatening and not life_threatening_declared_by:
             return {
                 "status": "needs_information",
@@ -386,7 +428,7 @@ class CaseToolkit:
             )
             readback = (
                 f"Read-back: Register {who}{age_txt} on TMS 2.0, {severity}. TMS sends the police request to "
-                f"{station_name} on eDAR ({window} h for the police). Tell the family in {lang.value}: no deposit, "
+                f"{station_name} on eDAR ({window} h for the police). Tell the family in {LANGUAGE_NAMES[lang]}: no deposit, "
                 "treatment is free up to ₹1.5 lakh for 7 days. Say 'haan' to register."
             )
             pending = PendingAction(
@@ -431,7 +473,7 @@ class CaseToolkit:
         case.treatment.life_threatening_declared_by = params.get("life_threatening_declared_by")
         if params.get("injury_summary"):
             case.patient.injury_summary = params["injury_summary"]
-        lang = _parse_language(params.get("family_language", "ta"))
+        lang = _parse_language(params["family_language"])
         case.patient.family_language = lang
 
         if case.hospital is None:
@@ -454,7 +496,7 @@ class CaseToolkit:
             "open_pm_rahat_and_edar",
             (
                 f"Registered on TMS 2.0 as {tms_res.tx_id}; TMS sent the police request to {edar_res.station_name} "
-                f"on eDAR ({edar_res.edar_id}, {edar_res.window_hours} h); family told in {lang.value}: no deposit."
+                f"on eDAR ({edar_res.edar_id}, {edar_res.window_hours} h); family told in {LANGUAGE_NAMES[lang]}: no deposit."
             ),
             confirmed=True,
             citations=["PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)", "TMS 2.0 – eDAR SOP §5.1-§5.4"],
@@ -467,6 +509,7 @@ class CaseToolkit:
             "edar_id": edar_res.edar_id,
             "window_hours": edar_res.window_hours,
             "family_notice": notice.text,
+            "family_language": LANGUAGE_NAMES[lang],
             "stage": case.stage.value,
         }
 

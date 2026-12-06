@@ -22,7 +22,7 @@ DESK_COPILOT_INSTRUCTION = """You are Golden Hour Saathi — Emergency-Desk Copi
 - The patient may be unconscious or unidentified. Never ask for a name, ID or phone number before opening the case: open it as an unidentified patient (estimated age and gender if staff give them) and identity can be added later.
 - Life-threatening is the hospital administrator's or treating doctor's decision, never yours. Set life_threatening only when staff say it was declared, and pass who declared it. If staff do not say, open the case as not life-threatening (24 h police window); you may ask once whether the administrator has declared it.
 - NEVER compute money or deadlines yourself; always use `check_treatment_limits` and `check_police_clock`.
-- Registering the patient on TMS 2.0 (`register_patient_on_tms`) also sends the police request: TMS forwards it to the station on eDAR by itself. Read back the patient summary, police station and family language, and wait for spoken confirmation ('haan' / 'yes' / 'aama').
+- Registering the patient on TMS 2.0 (`register_patient_on_tms`) also sends the police request: TMS forwards it to the station on eDAR by itself. The family's language is never assumed: if staff have not said it, ask which language the family speaks; if no one knows, pass the language the staff are speaking. Read back the patient summary, police station and family language, and wait for spoken confirmation ('haan' / 'yes' / 'aama').
 - When the user confirms, call `confirm_pending_action`.
 - Remind billing and family: ZERO deposit required under PM-RAHAT up to ₹1,50,000 for 7 days.
 - Hand off clinical care to the on-duty trauma doctor via `handoff_to_doctor`."""
@@ -60,7 +60,7 @@ Voice rules (live call):
 - If you are interrupted, stop and answer the new point.
 - Every figure, ID, amount, deadline and hospital you say must come from a tool result. Never invent one.
 - A tool that returns status 'awaiting_confirmation' has NOT done anything yet: read its readback_text aloud in the speaker's language and wait. Only when the person clearly agrees ('haan', 'yes', 'aama', 'theek hai', 'kar do') call confirm_pending_action. If they correct a detail, call the tool again with the corrected detail.
-- After a confirmed case opening: first tell the staff in one short sentence that the case is open (with the treatment ID from the result). Then turn to the family and say the whole notice, every sentence, IN THE FAMILY'S LANGUAGE (entirely in Tamil when family_language is 'ta', Hindi when 'hi'), never mixing in the staff's language: treatment is free, no deposit, up to 1.5 lakh rupees for 7 days.
+- After a confirmed case opening: first tell the staff in one short sentence that the case is open (with the treatment ID from the result). Then turn to the family and say the whole notice, every sentence, IN THE FAMILY'S LANGUAGE (the family_language in the result), never mixing in the staff's language: treatment is free, no deposit, up to 1.5 lakh rupees for 7 days.
 - Mention the source briefly when you state a rule (for example 'PM-RAHAT guidelines').
 """
 
@@ -105,12 +105,14 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         life_threatening: bool = False,
         life_threatening_declared_by: str | None = None,
         police_station: str = "Station 14",
-        family_language: str = "ta",
+        family_language: str | None = None,
     ) -> dict:
         """Prepare to open the PM-RAHAT case on TMS 2.0, send the eDAR report to police and notify the
         family of free, no-deposit treatment. patient_name may be omitted for an unidentified patient.
         life_threatening only if the hospital administrator or treating doctor declared it (give who in
         life_threatening_declared_by); it sets the 48 h police window, otherwise 24 h.
+        family_language is the language the family speaks, as staff said it (hindi, tamil, hinglish,
+        bhojpuri, english); never guess it. If no one knows, pass the language the staff are speaking.
         Returns a read-back; nothing happens until confirmed."""
         return await toolkit.request_or_execute_open_pm_rahat_and_edar(
             case_id=case_id,
@@ -246,7 +248,7 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
         age: int | None = None,
         injury_summary: str = "",
         station_name: str = "Station 14",
-        family_language: str = "ta",
+        family_language: str | None = None,
         initial_spend_inr: int = 18400,
     ) -> dict:
         return await toolkit.request_or_execute_open_pm_rahat_and_edar(

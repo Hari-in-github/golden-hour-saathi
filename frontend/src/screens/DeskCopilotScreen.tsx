@@ -22,7 +22,8 @@ function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
     return who ? `Signed in to eDAR: ${who}` : "The station officer, signed in to eDAR";
   }
   if (role === "claim_family") {
-    return `Hospital billing, and the family in ${languageName(c?.treatment.family_notice_language ?? c?.patient.family_language)}`;
+    const fam = c?.treatment.family_notice_language ?? c?.patient.family_language;
+    return fam ? `Hospital billing, and the family in ${languageName(fam)}` : "Hospital billing, and the family";
   }
   return "Emergency desk, hands-free";
 }

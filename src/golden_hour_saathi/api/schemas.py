@@ -28,7 +28,7 @@ class CreateCaseRequest(BaseModel):
     crash_location: str = "NH-44 Km 18"
     patient_name: str = "Unidentified patient"
     is_hit_and_run: bool = False
-    family_language: LanguageCode = LanguageCode.TAMIL
+    family_language: LanguageCode | None = None
 
 
 class AgentTurnRequest(BaseModel):

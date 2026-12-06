@@ -82,7 +82,6 @@ export function App() {
       caller_language: "hi-en",
       crash_location: "NH-44 Km 18",
       patient_name: "Unidentified patient",
-      family_language: "ta",
     });
     setActiveCaseId(res.case.case_id);
     setCaseDetail(res);

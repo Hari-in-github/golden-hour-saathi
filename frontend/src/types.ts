@@ -29,7 +29,7 @@ export interface PatientInfo {
   has_pmjay: boolean;
   has_private_insurance: boolean;
   family_phone: string | null;
-  family_language: LanguageCode;
+  family_language: LanguageCode | null;
 }
 
 export interface HospitalInfo {

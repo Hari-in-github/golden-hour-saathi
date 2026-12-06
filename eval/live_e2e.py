@@ -47,6 +47,7 @@ SCENES = [
         "desk_copilot",
         [
             "Ek anjaan patient aaya hai, behosh hai, koi ID nahi hai. Lagbhag tees saal ka aadmi, NH-44 par bike accident, sir mein chot. Dr. Rao ne ise life-threatening declare kiya hai. PM-RAHAT case khol do.",
+            "Family Tamil bolti hai.",  # the family's language is asked, never assumed
             "Haan, sab sahi hai, kar do.",
         ],
     ),
@@ -190,7 +191,9 @@ async def main() -> int:
             case["treatment"].get("life_threatening") and case["police"].get("confirmation_window_hours") == 48
         ),
         "eDAR sent to police": bool(case["police"].get("edar_sent_at")),
-        "family told 'no deposit'": bool(case["treatment"].get("no_deposit_notified_family")),
+        "family told 'no deposit' in Tamil, as staff said": bool(
+            case["treatment"].get("no_deposit_notified_family") and case["treatment"].get("family_notice_language") == "ta"
+        ),
         "police confirmation recorded": bool(case["police"].get("confirmed_at")),
     }
     print("== Case state after the calls")

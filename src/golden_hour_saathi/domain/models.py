@@ -51,7 +51,7 @@ class PatientInfo(BaseModel):
     has_pmjay: bool = False
     has_private_insurance: bool = False
     family_phone: str | None = None
-    family_language: LanguageCode = LanguageCode.HINDI
+    family_language: LanguageCode | None = None  # unknown until staff say it
 
 
 class HospitalInfo(BaseModel):
