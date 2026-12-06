@@ -50,7 +50,7 @@ sending eDAR, recording the police confirmation. Every change waits for a spoken
 # Option A: Application Default Credentials (preferred)
 gcloud auth application-default login
 # Option B: a service-account key kept OUTSIDE git
-$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\path	o\cred.json"
+$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\keys\cred.json"
 ```
 
 Without credentials the voice screens say **"Gemini unavailable"** in red; nothing is faked. For offline
