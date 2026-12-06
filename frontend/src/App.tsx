@@ -16,7 +16,7 @@ export function App() {
   const [activeCaseId, setActiveCaseId] = useState("CASE-TX-0098");
   const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
   const [overview, setOverview] = useState<DashboardOverviewResponse | null>(null);
-  const [aiMode, setAiMode] = useState("mock");
+  const [aiMode, setAiMode] = useState<string | null>(null); // unknown until the server answers: show nothing, not a false alarm
   const { show: showDetails } = useDetails();
 
   const refreshCase = useCallback(async (cid: string) => {
@@ -122,7 +122,7 @@ export function App() {
 
         <div className="topbar-meta">
           {/* A missing connection is always shown; the platform name only with details on. */}
-          {(aiMode === "mock" || showDetails) && (
+          {aiMode !== null && (aiMode === "mock" || showDetails) && (
             <span className={`pill ${aiMode === "mock" ? "red" : "green"}`}>
               {aiMode === "mock" ? "No Gemini credentials" : `Gemini on ${aiMode === "vertex" ? "Vertex AI" : "Gemini API"}`}
             </span>

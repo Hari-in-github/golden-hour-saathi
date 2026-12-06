@@ -27,7 +27,7 @@
   --font-head: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
   --font-body: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   /* The type scale: six sizes, each with one job. Nothing in the app is smaller than --fs-label. */
-  --fs-hero: 2rem;      /* 32px: the golden-hour timer, district totals */
+  --fs-hero: 1.5rem;    /* 24px: the golden-hour timer, district totals */
   --fs-title: 1.25rem;  /* 20px: screen titles, the case ID */
   --fs-head: 1rem;      /* 16px: card headings, buttons that matter */
   --fs-body: 0.9375rem; /* 15px: all normal text */
@@ -466,8 +466,8 @@ button:focus-visible, a:focus-visible, .input:focus-visible, .select:focus-visib
 
 .gh-clock { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 8px; border-radius: 14px; background: var(--panel-alt); border: 1px solid var(--border-soft); }
 .gh-clock svg { flex: none; }
-.gh-track { fill: none; stroke: var(--border); stroke-width: 5; }
-.gh-fill { fill: none; stroke: var(--green); stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 0.9s linear, stroke 0.3s; }
+.gh-track { fill: none; stroke: var(--border); stroke-width: 4; }
+.gh-fill { fill: none; stroke: var(--green); stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset 0.9s linear, stroke 0.3s; }
 .gh-text { display: flex; flex-direction: column; line-height: 1.2; }
 .gh-label { font-size: var(--fs-label); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .gh-text strong { font-family: var(--font-head); font-size: var(--fs-hero); font-variant-numeric: tabular-nums; }
@@ -595,8 +595,8 @@ b, strong { font-weight: 600; }
 .intro, .plain-list { line-height: 1.55; }
 
 /* The golden-hour timer is the one thing to see first. */
-.gh-clock { gap: 14px; padding: 10px 20px 10px 12px; border-radius: 18px; }
-.gh-text { line-height: 1.15; gap: 2px; }
+.gh-clock { gap: 10px; padding: 6px 16px 6px 8px; border-radius: 14px; }
+.gh-text { line-height: 1.15; gap: 1px; }
 .gh-text strong { font-size: var(--fs-hero); font-weight: 700; letter-spacing: -0.01em; }
 .gh-sub { font-size: var(--fs-small); }
 @media (max-width: 640px) {
@@ -609,3 +609,10 @@ b, strong { font-weight: 600; }
 .bubble-source { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-soft); font-size: var(--fs-label); color: var(--muted); }
 .citation-tag { background: var(--panel-alt); color: var(--text-dim); }
 .sys-detail { white-space: pre-wrap; }
+
+/* District totals: numbers on one line even when a label wraps. */
+.stat { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+/* A screen title keeps its voice badge on the same row, however long the subtitle. */
+.agent-head { flex-wrap: nowrap; }
+.agent-head > div:nth-child(2) { flex: 1; min-width: 0; }
+.agent-badges { flex: none; }
