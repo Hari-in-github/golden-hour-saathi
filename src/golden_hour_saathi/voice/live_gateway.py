@@ -186,6 +186,7 @@ class LiveVoiceGateway:
                     ]
                 )
                 status = safe.get("status") if isinstance(safe, dict) else None
+                cited = safe.get("citations") if isinstance(safe, dict) else None
                 await websocket.send_json(
                     {
                         "type": "tool_call",
@@ -193,6 +194,7 @@ class LiveVoiceGateway:
                         "args": _json_safe(args),
                         "status": status,
                         "ms": round((time.perf_counter() - started) * 1000, 1),
+                        "citations": [c for c in cited if isinstance(c, str)] if isinstance(cited, list) else [],
                     }
                 )
                 if status == "awaiting_confirmation":

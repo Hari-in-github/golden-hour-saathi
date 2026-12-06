@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Hospital, Mic, MicOff, PhoneCall, Plus, Send, ShieldCheck } from "lucide-react";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
 
@@ -74,9 +75,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
           {transcripts.length === 0 && <div className="empty">The call transcript appears here.</div>}
           {transcripts.map((item) =>
             item.speaker === "system" ? (
-              <div key={item.id} className="sys-line">
-                {item.text}
-              </div>
+              <SystemLine key={item.id} item={item} />
             ) : (
               <div key={item.id} className={`bubble ${item.speaker}`}>
                 <div className="bubble-meta">

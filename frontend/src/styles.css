@@ -435,3 +435,17 @@ button:focus-visible, a:focus-visible, .input:focus-visible, .select:focus-visib
   .main-container { padding: 12px; }
   .topbar { padding: 10px 12px; }
 }
+
+/* ---------- show details ---------- */
+.switch { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8rem; color: var(--muted); cursor: pointer; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-track { width: 34px; height: 20px; border-radius: 999px; background: #c9d6ce; position: relative; transition: background 0.15s; flex: none; }
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgba(19, 38, 29, 0.25); transition: transform 0.15s; }
+.switch input:checked + .switch-track { background: var(--green); }
+.switch input:checked + .switch-track .switch-thumb { transform: translateX(14px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sys-line { display: flex; flex-direction: column; align-items: center; gap: 3px; border-radius: 12px; }
+.sys-cites { display: flex; flex-wrap: wrap; justify-content: center; }
+.sys-cites .citation-tag { margin: 2px 3px 0; }
+.sys-detail { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 0.68rem; color: var(--text-dim); background: var(--panel-alt); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
+@media (prefers-reduced-motion: reduce) { .switch-track, .switch-thumb { transition: none; } }

@@ -3,6 +3,7 @@ import { CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } f
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { CaseStatusPanel } from "../components/CaseStatusPanel";
+import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
@@ -129,9 +130,7 @@ export function DeskCopilotScreen({
             {transcripts.length === 0 && <div className="empty">Speak, or tap an example line above to send it as text.</div>}
             {transcripts.map((item) =>
               item.speaker === "system" ? (
-                <div key={item.id} className="sys-line">
-                  {item.text}
-                </div>
+                <SystemLine key={item.id} item={item} />
               ) : (
                 <div key={item.id} className={`bubble ${item.speaker}`}>
                   <div className="bubble-meta">

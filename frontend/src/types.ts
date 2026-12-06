@@ -270,6 +270,7 @@ export interface TranscriptItem {
   latencyMs?: number;
   timestamp: string;
   turnId?: string;
+  detail?: string;
 }
 
 export type PoliceStatus = "not_requested" | "pending" | "confirmed" | "info_requested" | "rejected" | "timed_out";

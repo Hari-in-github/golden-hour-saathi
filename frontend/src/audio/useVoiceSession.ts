@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { plainAction } from "../components/details";
 import type { AccidentCase, LanguageCode, PendingAction, RoleAgent, TranscriptItem } from "../types";
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -93,17 +94,17 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as Record<string, unknown>;
       const type = msg.type as string;
-      const addSystem = (text: string) =>
+      const addSystem = (text: string, extra: Partial<TranscriptItem> = {}) =>
         setTranscripts((prev) => [
           ...prev,
-          { id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString() },
+          { id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), ...extra },
         ]);
       if (type === "session_ready") {
         setStatus("ready");
         const m = (msg.mode as VoiceMode) ?? "simulator";
         setMode(m);
         setModeDetail(m === "gemini_live" ? String(msg.model ?? "") : String(msg.reason ?? ""));
-        if (m === "simulator") addSystem(`SIMULATOR (scripted, not Gemini): ${msg.reason ?? ""}`);
+        if (m === "simulator") addSystem("Offline simulator: scripted replies, not Gemini", { detail: String(msg.reason ?? "") });
       } else if (type === "session_error") {
         setMode("error");
         setModeDetail(String(msg.message ?? ""));
@@ -111,8 +112,11 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       } else if (type === "latency") {
         setLastLatencyMs(msg.latency_ms as number);
       } else if (type === "tool_call") {
-        const st = msg.status ? ` → ${msg.status}` : "";
-        addSystem(`Tool: ${msg.name}${st} (${msg.ms} ms)`);
+        const status = (msg.status as string | null) ?? null;
+        addSystem(plainAction(msg.name as string, status), {
+          citations: (msg.citations as string[] | undefined) ?? [],
+          detail: `${msg.name}(${JSON.stringify(msg.args ?? {})})${status ? ` → ${status}` : ""} · ${msg.ms} ms`,
+        });
       } else if (type === "audio_delta") {
         playPcm24k(msg.data_b64 as string, (msg.sample_rate as number) || 24000);
       } else if (type === "interrupted") {

@@ -3,6 +3,7 @@ import { Headset, LayoutDashboard, PhoneOutgoing, Stethoscope, Wallet } from "lu
 import { api } from "./api";
 import { CaseJourney } from "./components/CaseJourney";
 import { Logo } from "./components/Logo";
+import { DetailsSwitch, useDetails } from "./components/details";
 import { BystanderScreen } from "./screens/BystanderScreen";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DeskCopilotScreen } from "./screens/DeskCopilotScreen";
@@ -16,6 +17,7 @@ export function App() {
   const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
   const [overview, setOverview] = useState<DashboardOverviewResponse | null>(null);
   const [aiMode, setAiMode] = useState("mock");
+  const { show: showDetails } = useDetails();
 
   const refreshCase = useCallback(async (cid: string) => {
     try {
@@ -110,9 +112,13 @@ export function App() {
         </nav>
 
         <div className="topbar-meta">
-          <span className={`pill ${aiMode === "mock" ? "red" : "green"}`}>
-            AI: {aiMode === "mock" ? "No Gemini credentials" : `Gemini on ${aiMode === "vertex" ? "Vertex AI" : "Gemini API"}`}
-          </span>
+          {/* A missing connection is always shown; the platform name only with details on. */}
+          {(aiMode === "mock" || showDetails) && (
+            <span className={`pill ${aiMode === "mock" ? "red" : "green"}`}>
+              {aiMode === "mock" ? "No Gemini credentials" : `Gemini on ${aiMode === "vertex" ? "Vertex AI" : "Gemini API"}`}
+            </span>
+          )}
+          <DetailsSwitch />
         </div>
       </header>
 
