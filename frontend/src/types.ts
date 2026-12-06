@@ -17,7 +17,9 @@ export type FunnelStage =
 
 export interface PatientInfo {
   name: string;
+  identity_status: "unidentified" | "identified";
   age: number | null;
+  age_is_estimate: boolean;
   gender: string | null;
   injury_summary: string;
   crash_location: string;
@@ -54,6 +56,9 @@ export interface PoliceRecord {
   confirmed_at: string | null;
   spoken_confirmation_transcript: string | null;
   escalated_to_collector: boolean;
+  decision: "pending" | "confirmed" | "info_requested" | "rejected";
+  decision_reason: string | null;
+  decided_at: string | null;
 }
 
 export interface TreatmentLedger {
@@ -68,6 +73,8 @@ export interface TreatmentLedger {
   family_notice_language: LanguageCode | null;
   handed_off_to_doctor: boolean;
   doctor_name: string | null;
+  life_threatening: boolean | null;
+  life_threatening_declared_by: string | null;
 }
 
 export interface ClaimPack {
@@ -183,6 +190,7 @@ export interface CaseDetailResponse {
   case: AccidentCase;
   golden_hour: GoldenHourCheck;
   police_clock: ClockStatus;
+  police_status: PoliceStatus;
   treatment_coverage: TreatmentCoverageCheck;
   sha_clock: ClockStatus;
   claim_eligibility: ClaimEligibilityResult;
@@ -262,3 +270,5 @@ export interface TranscriptItem {
   timestamp: string;
   turnId?: string;
 }
+
+export type PoliceStatus = "not_requested" | "pending" | "confirmed" | "info_requested" | "rejected" | "timed_out";

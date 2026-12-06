@@ -286,6 +286,25 @@ def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
     )
 
 
+def derive_police_status(case: AccidentCase, now: datetime | None = None) -> str:
+    """not_requested | pending | confirmed | info_requested | rejected | timed_out (clock ran out, no decision).
+
+    A timeout is not a rejection: treatment already given in the window stays reimbursable, while a
+    rejection goes to authorised financial review. Both stop further PM-RAHAT coverage.
+    """
+    police = case.police
+    if police.decision in ("confirmed", "rejected"):
+        return police.decision
+    if police.confirmed_at is not None:
+        return "confirmed"
+    if police.edar_sent_at is None:
+        return "not_requested"
+    clock = compute_police_clock(police.edar_sent_at, police.confirmation_window_hours, None, now)
+    if clock.is_expired:
+        return "timed_out"
+    return police.decision if police.decision == "info_requested" else "pending"
+
+
 def compute_compensation_options(
     is_hit_and_run: bool,
     outcome_severity: Literal["death", "grievous_injury", "non_grievous"] = "grievous_injury",
@@ -294,10 +313,18 @@ def compute_compensation_options(
     if is_hit_and_run:
         if outcome_severity == "death":
             amt = HIT_AND_RUN_DEATH_INR
-            desc = "MoRTH Hit-and-Run Compensation Scheme (Solatium Fund): ₹2,00,000 fixed relief for death."
+            desc = (
+                "MoRTH Hit-and-Run Compensation Scheme: ₹2,00,000 fixed relief for death. A separate scheme "
+                "from PM-RAHAT treatment cover: the two are not added together, and the rules can adjust one "
+                "against the other."
+            )
         elif outcome_severity == "grievous_injury":
             amt = HIT_AND_RUN_GRIEVOUS_INR
-            desc = "MoRTH Hit-and-Run Compensation Scheme (Solatium Fund): ₹50,000 fixed relief for grievous hurt."
+            desc = (
+                "MoRTH Hit-and-Run Compensation Scheme: ₹50,000 fixed relief for grievous hurt. A separate scheme "
+                "from PM-RAHAT treatment cover: the two are not added together, and the rules can adjust one "
+                "against the other."
+            )
         else:
             amt = 0
             desc = "Hit-and-run Solatium relief applies to death (₹2,00,000) or grievous hurt (₹50,000)."

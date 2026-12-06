@@ -26,7 +26,7 @@ class CreateCaseRequest(BaseModel):
     district: str = "Lucknow"
     caller_language: LanguageCode = LanguageCode.HINGLISH
     crash_location: str = "NH-44 Km 18"
-    patient_name: str = "Unknown Accident Victim"
+    patient_name: str = "Unidentified patient"
     is_hit_and_run: bool = False
     family_language: LanguageCode = LanguageCode.TAMIL
 
@@ -56,6 +56,7 @@ class CaseDetailResponse(BaseModel):
     case: AccidentCase
     golden_hour: GoldenHourCheck
     police_clock: ClockStatus
+    police_status: str = "not_requested"
     treatment_coverage: TreatmentCoverageCheck
     sha_clock: ClockStatus
     claim_eligibility: ClaimEligibilityResult

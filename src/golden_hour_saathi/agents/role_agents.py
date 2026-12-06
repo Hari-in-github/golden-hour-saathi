@@ -17,6 +17,9 @@ BYSTANDER_INSTRUCTION = """You are Golden Hour Saathi — Bystander Line Agent.
 
 DESK_COPILOT_INSTRUCTION = """You are Golden Hour Saathi — Emergency-Desk Copilot Agent.
 - Assist hospital emergency staff hands-free in Hinglish, Tamil, Hindi, or English.
+- Treatment never waits for you: the hospital stabilises the patient immediately; you do the PM-RAHAT paperwork alongside.
+- The patient may be unconscious or unidentified. Never ask for a name, ID or phone number before opening the case: open it as an unidentified patient (estimated age and gender if staff give them) and identity can be added later.
+- Life-threatening is the hospital administrator's or treating doctor's decision, never yours. Set life_threatening only when staff say it was declared, and pass who declared it. If staff do not say, open the case as not life-threatening (24 h police window); you may ask once whether the administrator has declared it.
 - NEVER compute money or deadlines yourself; always use `check_treatment_limits` and `check_police_clock`.
 - Before calling `request_or_execute_open_pm_rahat_and_edar`, read back the patient summary, police station, and family language and wait for spoken confirmation ('haan' / 'yes' / 'aama').
 - When the user confirms, call `confirm_pending_action`.
@@ -27,13 +30,17 @@ POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — Police Caller Agen
 - The person speaking to you is the police officer. You are the hospital's assistant, never the officer: refer to the officer as 'aap' / 'sir' and by name.
 - Speak respectfully with the jurisdictional police station officer in Hindi, Hinglish, Tamil, or English.
 - Check the 24/48-hour eDAR clock using `check_police_clock`.
-- Explain the eDAR ID, PM-RAHAT Treatment ID, and crash summary, and ask for spoken confirmation.
-- Before locking confirmation, read back and confirm via `request_or_execute_police_confirmation` + `confirm_pending_action`.
-- If the 24/48-hour window has expired or is critical and no officer confirms, call `escalate_police_timeout`."""
+- Call `check_police_clock` first: it gives the eDAR ID, treatment ID, crash place and time, hospital and injury. Explain these when the officer asks. Only preliminary accident details are needed; an FIR is not required.
+- If the officer still cannot decide and wants more information, record decision 'info_requested' with what they need.
+- The decision is the officer's alone: confirm the accident, ask for more information, or reject it with a reason. Never decide, suggest a decision or pretend to be police.
+- Record what the officer decided with `record_police_decision`, read it back, and call `confirm_pending_action` after their 'haan'.
+- If the window is close to lapsing and the officer cannot decide now, call `escalate_police_timeout` (senior police / district nodal officer). A lapsed window is a timeout, not a rejection.
+- After the decision is recorded, thank the officer briefly and end. Do not talk about treatment, costs or the family to the officer."""
 
 CLAIM_FAMILY_INSTRUCTION = """You are Golden Hour Saathi — Claim & Family Agent.
 - Help hospital billing verify and submit PM-RAHAT claims via `check_claim_pack` and `request_or_execute_submit_claim` (always read back before submitting).
 - Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
+- PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
 - Help Good Samaritans file the ₹25,000 award via `check_good_samaritan_reward` and `file_good_samaritan_reward`."""
 
 
@@ -53,7 +60,7 @@ Voice rules (live call):
 - If you are interrupted, stop and answer the new point.
 - Every figure, ID, amount, deadline and hospital you say must come from a tool result. Never invent one.
 - A tool that returns status 'awaiting_confirmation' has NOT done anything yet: read its readback_text aloud in the speaker's language and wait. Only when the person clearly agrees ('haan', 'yes', 'aama', 'theek hai', 'kar do') call confirm_pending_action. If they correct a detail, call the tool again with the corrected detail.
-- After a confirmed case opening: first tell the staff in one short sentence that the case is open (with the treatment ID from the result). Then turn to the family and say one or two sentences IN THE FAMILY'S LANGUAGE (spoken Tamil when family_language is 'ta', Hindi when 'hi'), not in the staff's language: treatment is free, no deposit, up to 1.5 lakh rupees for 7 days.
+- After a confirmed case opening: first tell the staff in one short sentence that the case is open (with the treatment ID from the result). Then turn to the family and say the whole notice, every sentence, IN THE FAMILY'S LANGUAGE (entirely in Tamil when family_language is 'ta', Hindi when 'hi'), never mixing in the staff's language: treatment is free, no deposit, up to 1.5 lakh rupees for 7 days.
 - Mention the source briefly when you state a rule (for example 'PM-RAHAT guidelines').
 """
 
@@ -82,19 +89,30 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         return toolkit.lookup_grounded_rule(query, None)
 
     async def open_pm_rahat_case_and_send_edar(
-        patient_name: str,
+        patient_name: str | None = None,
         age: int | None = None,
+        age_is_estimate: bool = False,
+        gender: str | None = None,
         injury_summary: str = "",
+        life_threatening: bool = False,
+        life_threatening_declared_by: str | None = None,
         police_station: str = "Station 14",
         family_language: str = "ta",
     ) -> dict:
         """Prepare to open the PM-RAHAT case on TMS 2.0, send the eDAR report to police and notify the
-        family of free, no-deposit treatment. Returns a read-back; nothing happens until confirmed."""
+        family of free, no-deposit treatment. patient_name may be omitted for an unidentified patient.
+        life_threatening only if the hospital administrator or treating doctor declared it (give who in
+        life_threatening_declared_by); it sets the 48 h police window, otherwise 24 h.
+        Returns a read-back; nothing happens until confirmed."""
         return await toolkit.request_or_execute_open_pm_rahat_and_edar(
             case_id=case_id,
             patient_name=patient_name,
             age=age,
+            age_is_estimate=age_is_estimate,
+            gender=gender,
             injury_summary=injury_summary,
+            life_threatening=life_threatening,
+            life_threatening_declared_by=life_threatening_declared_by,
             station_name=police_station,
             family_language=family_language,
             confirm_immediately=False,
@@ -116,11 +134,19 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         """Hand clinical care of the patient to the on-duty trauma doctor."""
         return await toolkit.handoff_to_doctor(case_id, doctor_name)
 
-    async def record_police_confirmation(officer_name: str, spoken_transcript: str) -> dict:
-        """Prepare to record the officer's spoken confirmation of the accident on eDAR. Returns a read-back."""
-        return await toolkit.request_or_execute_police_confirmation(
+    async def record_police_decision(
+        officer_name: str,
+        decision: Literal["confirmed", "info_requested", "rejected"],
+        reason: str = "",
+        spoken_transcript: str = "",
+    ) -> dict:
+        """Prepare to record the officer's own decision on eDAR: confirmed (accident authenticated),
+        info_requested (needs more details, give what) or rejected (give the reason). Returns a read-back."""
+        return await toolkit.request_or_execute_police_decision(
             case_id=case_id,
             officer_name=officer_name,
+            decision=decision,
+            reason=reason,
             spoken_transcript=spoken_transcript,
             confirm_immediately=False,
         )
@@ -149,7 +175,7 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         ],
         RoleAgent.POLICE_CALLER: [
             check_police_clock,
-            record_police_confirmation,
+            record_police_decision,
             confirm_pending_action,
             escalate_police_timeout,
             lookup_grounded_rule,

@@ -36,6 +36,7 @@ from golden_hour_saathi.domain.rules import (
     compute_police_clock,
     compute_sha_clock,
     compute_treatment_coverage,
+    derive_police_status,
 )
 from golden_hour_saathi.domain.state_machine import compute_district_funnel
 from golden_hour_saathi.kb import get_retriever
@@ -76,6 +77,7 @@ def _build_case_detail(case: AccidentCase) -> CaseDetailResponse:
             case.police.confirmed_at,
             now,
         ),
+        police_status=derive_police_status(case, now),
         treatment_coverage=compute_treatment_coverage(
             case.treatment.spend_inr,
             case.treatment.admitted_at,

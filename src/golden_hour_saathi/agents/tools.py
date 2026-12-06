@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import timedelta, timezone
 from typing import Any, Literal
 
 from golden_hour_saathi.domain.models import (
@@ -20,6 +21,7 @@ from golden_hour_saathi.domain.rules import (
     compute_police_clock,
     compute_sha_clock,
     compute_treatment_coverage,
+    derive_police_status,
 )
 from golden_hour_saathi.domain.state_machine import advance_funnel_stage
 from golden_hour_saathi.integrations import (
@@ -223,7 +225,23 @@ class CaseToolkit:
             "station_name": case.police.station_name,
             "edar_id": case.police.edar_id,
             "clock": clk.model_dump(mode="json"),
-            "escalate_to_collector": clk.is_expired or clk.is_near_timeout,
+            "police_status": derive_police_status(case),
+            "case_summary": {
+                "pm_rahat_treatment_id": case.treatment.pm_rahat_tx_id,
+                "crash_location": case.patient.crash_location or case.patient.highway_or_road,
+                "crash_time_ist": case.crash_time.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y, %I:%M %p IST"),
+                "hospital": case.hospital.name if case.hospital else None,
+                "admitted_at": case.treatment.admitted_at.isoformat() if case.treatment.admitted_at else None,
+                "patient": case.patient.name if case.patient.identity_status == "identified" else "unidentified",
+                "injury": case.patient.injury_summary,
+                "life_threatening": bool(case.treatment.life_threatening),
+            },
+            "window_reason": (
+                "48 h: declared life-threatening by " + (case.treatment.life_threatening_declared_by or "hospital")
+                if case.treatment.life_threatening
+                else "24 h: not declared life-threatening"
+            ),
+            "should_escalate": clk.is_near_timeout and derive_police_status(case) in ("pending", "info_requested"),
         }
 
     async def check_claim_pack(self, case_id: str) -> dict[str, Any]:
@@ -267,30 +285,56 @@ class CaseToolkit:
     async def request_or_execute_open_pm_rahat_and_edar(
         self,
         case_id: str,
-        patient_name: str,
+        patient_name: str | None = None,
         age: int | None = None,
         injury_summary: str = "",
         station_name: str = "Station 14",
         family_language: str = "ta",
         initial_spend_inr: int = 18_400,
         confirm_immediately: bool = False,
+        life_threatening: bool = False,
+        life_threatening_declared_by: str | None = None,
+        age_is_estimate: bool = False,
+        gender: str | None = None,
     ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
         lang = _parse_language(family_language)
+        if life_threatening and not life_threatening_declared_by:
+            return {
+                "status": "needs_information",
+                "message": (
+                    "Life-threatening must be declared by the hospital administrator or treating doctor. "
+                    "Ask who declared it, or open the case as not life-threatening (24 h police window)."
+                ),
+            }
+        name = (patient_name or "").strip()
+        unknown_words = ("unknown", "unidentified", "pata nahi", "nahi pata", "anjaan", "not known")
+        identified = bool(name) and not any(w in name.lower() for w in unknown_words)
         params = {
-            "patient_name": patient_name,
+            "patient_name": name if identified else None,
             "age": age,
+            "age_is_estimate": age_is_estimate,
+            "gender": gender,
             "injury_summary": injury_summary,
             "station_name": station_name,
             "family_language": lang.value,
             "initial_spend_inr": initial_spend_inr,
+            "life_threatening": life_threatening,
+            "life_threatening_declared_by": life_threatening_declared_by,
         }
         if not confirm_immediately:
+            who = name if identified else "an unidentified patient"
+            age_txt = f" (age {'about ' if age_is_estimate else ''}{age})" if age else ""
+            window = 48 if life_threatening else 24
+            severity = (
+                f"life-threatening as declared by {life_threatening_declared_by}"
+                if life_threatening
+                else "not declared life-threatening"
+            )
             readback = (
-                f"Read-back: Open PM-RAHAT case for {patient_name}"
-                f"{f' (age {age})' if age else ''}, send eDAR to {station_name}, "
-                f"and tell family in {lang.value}: 'no deposit, treatment is free up to ₹1.5 lakh'. "
-                "Please say 'haan' / confirm to execute."
+                f"Read-back: Open PM-RAHAT case for {who}{age_txt}, {severity}; send eDAR to {station_name} "
+                f"({window} h police window); tell the family in {lang.value}: no deposit, treatment is free "
+                "up to ₹1.5 lakh for 7 days. Please say 'haan' / confirm to execute."
             )
             pending = PendingAction(
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
@@ -322,9 +366,16 @@ class CaseToolkit:
         case: AccidentCase,
         params: dict[str, Any],
     ) -> dict[str, Any]:
-        case.patient.name = params.get("patient_name") or case.patient.name
+        if params.get("patient_name"):
+            case.patient.name = params["patient_name"]
+            case.patient.identity_status = "identified"
         if params.get("age") is not None:
             case.patient.age = int(params["age"])
+            case.patient.age_is_estimate = bool(params.get("age_is_estimate"))
+        if params.get("gender"):
+            case.patient.gender = params["gender"]
+        case.treatment.life_threatening = bool(params.get("life_threatening"))
+        case.treatment.life_threatening_declared_by = params.get("life_threatening_declared_by")
         if params.get("injury_summary"):
             case.patient.injury_summary = params["injury_summary"]
         lang = _parse_language(params.get("family_language", "ta"))
@@ -428,6 +479,72 @@ class CaseToolkit:
         await self.repo.save_case(case)
         return {"status": "executed", **res.model_dump(mode="json"), "stage": case.stage.value}
 
+    async def request_or_execute_police_decision(
+        self,
+        case_id: str,
+        officer_name: str,
+        decision: str,
+        reason: str = "",
+        spoken_transcript: str = "",
+        confirm_immediately: bool = False,
+    ) -> dict[str, Any]:
+        """Record the officer's own decision: confirm, ask for more information, or reject.
+
+        The agent never decides; it reads the officer's decision back and records it after their 'haan'.
+        """
+        decision = decision.strip().lower()
+        aliases = {"confirm": "confirmed", "request_info": "info_requested", "reject": "rejected"}
+        decision = aliases.get(decision, decision)
+        if decision not in ("confirmed", "info_requested", "rejected"):
+            return {"status": "error", "error": "decision must be confirmed, info_requested or rejected"}
+        if decision == "confirmed":
+            return await self.request_or_execute_police_confirmation(
+                case_id, officer_name, spoken_transcript or reason, confirm_immediately
+            )
+        case = await self._get_or_create_case(case_id)
+        params = {"officer_name": officer_name, "decision": decision, "reason": reason,
+                  "spoken_transcript": spoken_transcript}
+        if not confirm_immediately:
+            what = "is asking for more information" if decision == "info_requested" else "rejects the case"
+            readback = (
+                f"Read-back: {officer_name} ({case.police.station_name}) {what}"
+                f"{f': {reason}' if reason else ''}. Say 'haan' / confirm to record this decision."
+            )
+            pending = PendingAction(
+                action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
+                case_id=case.case_id,
+                tool_name="record_police_decision",
+                actor_role=RoleAgent.POLICE_CALLER,
+                readback_text=readback,
+                parameters=params,
+            )
+            case.pending_actions.append(pending)
+            self._add_audit(case, RoleAgent.POLICE_CALLER, "readback_requested_police_decision", readback)
+            await self.repo.save_case(case)
+            return {"status": "awaiting_confirmation", "action_id": pending.action_id, "readback_text": readback}
+        return await self._execute_police_decision(case, params)
+
+    async def _execute_police_decision(self, case: AccidentCase, params: dict[str, Any]) -> dict[str, Any]:
+        now = utc_now()
+        case.police.officer_name = params["officer_name"]
+        case.police.decision = params["decision"]
+        case.police.decision_reason = params.get("reason") or None
+        case.police.decided_at = now
+        if params["decision"] == "rejected":
+            detail = (
+                f"{params['officer_name']} rejected the case ({params.get('reason') or 'no reason given'}). "
+                "PM-RAHAT cover stops; flagged for authorised financial review. The patient is not billed "
+                "automatically: life-threatening treatment given before the decision may still be reimbursable."
+            )
+        else:
+            detail = f"{params['officer_name']} asked for more information: {params.get('reason') or '-'}"
+        self._add_audit(
+            case, RoleAgent.POLICE_CALLER, f"police_{params['decision']}", detail, confirmed=True,
+            citations=["PM-RAHAT Guidelines §6.5-§7.7 (MoRTH S.O. 2489(E))"],
+        )
+        await self.repo.save_case(case)
+        return {"status": "executed", "decision": params["decision"], "detail": detail}
+
     async def escalate_police_timeout(self, case_id: str) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
         case.police.escalated_to_collector = True
@@ -435,8 +552,9 @@ class CaseToolkit:
         self._add_audit(
             case,
             RoleAgent.POLICE_CALLER,
-            "escalate_to_collector",
-            f"Escalated {case.case_id} ({case.police.station_name}) to District Collector / Nodal Officer.",
+            "escalate_police_verification",
+            f"Escalated {case.case_id} ({case.police.station_name}) to the senior police / district nodal officer "
+            "before the verification window lapses.",
             confirmed=True,
             citations=["TMS 2.0 – eDAR SOP §5.1-§5.4"],
         )
@@ -603,6 +721,8 @@ class CaseToolkit:
             res = await self._execute_open_pm_rahat_and_edar(case, target.parameters)
         elif target.tool_name == "record_police_confirmation":
             res = await self._execute_police_confirmation(case, target.parameters)
+        elif target.tool_name == "record_police_decision":
+            res = await self._execute_police_decision(case, target.parameters)
         elif target.tool_name == "submit_sha_claim":
             res = await self._execute_submit_claim(case, target.parameters)
         elif target.tool_name == "file_good_samaritan_reward":

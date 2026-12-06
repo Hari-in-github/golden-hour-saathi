@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { AlertTriangle, Hospital, Mic, MicOff, PhoneCall, ShieldCheck, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Hospital, Mic, MicOff, PhoneCall, Plus, Send, ShieldCheck } from "lucide-react";
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
@@ -10,224 +10,166 @@ interface Props {
   onNewCrashCall: () => void;
 }
 
-const QUICK_PHRASES: { label: string; lang: LanguageCode; text: string }[] = [
-  {
-    label: "Hinglish: Bleeding crash",
-    lang: "hi-en",
-    text: "Highway pe accident hua hai, aadmi behosh hai aur khoon bahut beh raha hai!",
-  },
-  {
-    label: "Barge-in: Police fear",
-    lang: "hi-en",
-    text: "Ruko, police case mein hum phas toh nahi jayenge?",
-  },
-  {
-    label: "Tamil: Crash & breathing",
-    lang: "ta",
-    text: "நெடுஞ்சாலையில் விபத்து நடந்துள்ளது, இரத்தம் அதிகமாக வருகிறது!",
-  },
+const EXAMPLES: { label: string; lang: LanguageCode; text: string }[] = [
+  { label: "Hindi: unconscious, bleeding", lang: "hi-en", text: "Highway pe accident hua hai, Lucknow NH-44 par. Aadmi behosh hai aur sir se khoon beh raha hai!" },
+  { label: "Afraid of police", lang: "hi-en", text: "Ruko, police case mein hum phas toh nahi jayenge? Hospital paise to nahi maangega?" },
+  { label: "Tamil caller", lang: "ta", text: "நெடுஞ்சாலையில் விபத்து நடந்துள்ளது, இரத்தம் அதிகமாக வருகிறது!" },
 ];
 
 export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: Props) {
   const caseId = caseDetail?.case.case_id ?? "CASE-TX-0098";
-  const [lang, setLang] = useState<LanguageCode>("hi-en");
   const [textInput, setTextInput] = useState("");
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const { mode, modeDetail, micActive, lastLatencyMs, transcripts, sendText, toggleMic } = useVoiceSession(
+    "bystander",
+    caseId,
+    onCaseUpdated
+  );
 
-  const {
-    mode,
-    modeDetail,
-    micActive,
-    speaking,
-    lastLatencyMs,
-    transcripts,
-    lastHandoff,
-    sendText,
-    bargeIn,
-    toggleMic,
-  } = useVoiceSession("bystander", caseId, onCaseUpdated);
+  useEffect(() => {
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
+  }, [transcripts]);
 
   const c = caseDetail?.case;
   const hospital = c?.hospital;
 
-  const handleSend = () => {
-    if (!textInput.trim()) return;
-    sendText(textInput.trim(), lang);
+  const send = (text: string, lang?: LanguageCode) => {
+    if (!text.trim()) return;
+    sendText(text.trim(), lang);
     setTextInput("");
   };
 
   return (
-    <div className="grid-2">
-      <div className="card">
-        <div className="card-title">
+    <div className="workspace">
+      <div className="phone">
+        <div className="phone-top">
           <div>
-            <h2>Bystander Voice Line (Crash Site)</h2>
-            <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-              Case {caseId} · Native voice-to-voice + barge-in
-            </span>
+            <div className="eyebrow">Roadside helpline call</div>
+            <strong>Bystander at the crash</strong>
           </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 1000 ? "green" : "amber"}`}>
-              {lastLatencyMs !== null ? `${(lastLatencyMs / 1000).toFixed(2)} s` : "< 1.0 s target"}
-            </span>
-            <VoiceModeBadge mode={mode} detail={modeDetail} />
-          </div>
+          <VoiceModeBadge mode={mode} detail={modeDetail} />
+        </div>
+        <p className="intro">
+          Anyone at the crash speaks in their own language. The agent connects 112, alerts a covered hospital, gives safe
+          first aid and explains the helper's legal protection. No app or English needed.
+        </p>
+
+        <button className={`mic-btn big ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
+          {micActive ? <MicOff size={24} /> : <Mic size={24} />}
+          {micActive ? "Listening… tap to stop" : "Tap to speak"}
+        </button>
+        <div className="center small muted">
+          {lastLatencyMs !== null ? `Last reply in ${(lastLatencyMs / 1000).toFixed(1)} s` : "Interrupt any time: the agent stops and listens"}
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
-          <select
-            className="select"
-            value={lang}
-            onChange={(e) => setLang(e.target.value as LanguageCode)}
-            aria-label="Caller language"
-          >
-            <option value="hi-en">Hinglish</option>
-            <option value="hi">Hindi (हिन्दी)</option>
-            <option value="ta">Tamil (தமிழ்)</option>
-            <option value="bho">Bhojpuri (भोजपुरी)</option>
-            <option value="en">English</option>
-          </select>
-
-          <button
-            className={`btn ${micActive ? "danger" : "primary"}`}
-            onClick={() => toggleMic(QUICK_PHRASES[0].text)}
-          >
-            {micActive ? <MicOff size={16} /> : <Mic size={16} />}
-            {micActive ? "Stop mic" : "Speak (live mic)"}
-          </button>
-
-          <button className="btn danger" onClick={bargeIn} disabled={!speaking && transcripts.length === 0}>
-            <VolumeX size={16} /> Barge-in Interrupt
-          </button>
-
-          <button className="btn" onClick={onNewCrashCall}>
-            + Fresh Crash Call
-          </button>
-        </div>
-
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-          {QUICK_PHRASES.map((p) => (
-            <button
-              key={p.label}
-              className="btn sm"
-              onClick={() => sendText(p.text, p.lang)}
-            >
+        <div className="prompt-row">
+          {EXAMPLES.map((p) => (
+            <button key={p.label} className="chip" onClick={() => send(p.text, p.lang)} title={p.text}>
               {p.label}
             </button>
           ))}
         </div>
 
-        <div className="transcript-box">
-          {transcripts.length === 0 && (
-            <div style={{ color: "var(--muted)", fontSize: "0.85rem", margin: "auto", textAlign: "center" }}>
-              Tap a quick roadside phrase or speak into the mic. The agent responds in the caller&apos;s
-              language, guides non-diagnostic first aid, explains Good Samaritan immunity, and alerts 112.
-            </div>
-          )}
-          {transcripts.map((item) => (
-            <div key={item.id} className={`bubble ${item.speaker}`}>
-              <div style={{ fontSize: "0.72rem", color: "var(--muted)", marginBottom: 3 }}>
-                {item.speaker === "user" ? "Caller" : item.speaker === "agent" ? "Saathi Agent" : "System"}
-                {item.language ? ` · ${item.language}` : ""}
-                {item.latencyMs ? ` · ${item.latencyMs} ms` : ""}
+        <div className="transcript-box phone-transcript" ref={transcriptRef}>
+          {transcripts.length === 0 && <div className="empty">The call transcript appears here.</div>}
+          {transcripts.map((item) =>
+            item.speaker === "system" ? (
+              <div key={item.id} className="sys-line">
+                {item.text}
               </div>
-              <div>{item.text}</div>
-              {item.citations && item.citations.length > 0 && (
-                <div>
-                  {item.citations.map((cit) => (
-                    <span key={cit} className="citation-tag">
-                      {cit}
-                    </span>
-                  ))}
+            ) : (
+              <div key={item.id} className={`bubble ${item.speaker}`}>
+                <div className="bubble-meta">
+                  {item.speaker === "user" ? "Caller" : "Agent"}
+                  {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
                 </div>
-              )}
-            </div>
-          ))}
+                <div>{item.text}</div>
+              </div>
+            )
+          )}
         </div>
 
-        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+        <div className="input-row">
           <input
             className="input"
-            style={{ flex: 1 }}
-            placeholder="Speak or type as bystander (Hindi / Tamil / Hinglish)..."
+            placeholder="Or type as the caller…"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
+            onKeyDown={(e) => e.key === "Enter" && send(textInput)}
+            aria-label="Type as the caller"
           />
-          <button className="btn primary" onClick={handleSend}>
-            Send
+          <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
+            <Send size={15} />
           </button>
         </div>
-
-        {lastHandoff && (
-          <div style={{ marginTop: 10 }} className="pill blue">
-            {lastHandoff}
-          </div>
-        )}
+        <button className="link-btn" onClick={onNewCrashCall}>
+          <Plus size={14} /> Start a new crash case
+        </button>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="panel-stack">
         <div className="card">
-          <div className="card-title">
-            <h3>112 Dispatch &amp; Nearest PM-RAHAT Hospital</h3>
+          <div className="section-head">
+            <PhoneCall size={15} /> 112 &amp; nearest covered hospital
             <span className={`pill ${c?.emergency_112_connected ? "green" : "amber"}`}>
-              <PhoneCall size={13} /> {c?.emergency_112_connected ? "Connected to 112" : "Ready to Connect"}
+              {c?.emergency_112_connected ? "112 connected" : "Not yet"}
             </span>
           </div>
           {hospital ? (
             <>
               <div className="kv-row">
-                <span style={{ color: "var(--muted)" }}>Hospital</span>
-                <strong>
-                  <Hospital size={14} style={{ verticalAlign: "middle", marginRight: 4 }} />
-                  {hospital.name}
-                </strong>
+                <span className="kv-label">Hospital</span>
+                <span className="kv-value">
+                  <Hospital size={14} /> <strong>{hospital.name}</strong>
+                </span>
+              </div>
+              {hospital.eta_minutes != null && (
+                <div className="kv-row">
+                  <span className="kv-label">Distance</span>
+                  <span className="kv-value">
+                    {hospital.eta_minutes} min{hospital.distance_km != null ? ` · ${hospital.distance_km} km` : ""}
+                  </span>
+                </div>
+              )}
+              <div className="kv-row">
+                <span className="kv-label">Scheme</span>
+                <span className={`pill ${hospital.is_pm_rahat_designated ? "green" : "amber"}`}>
+                  {hospital.is_pm_rahat_designated ? "PM-RAHAT designated" : "Stabilise and refer"} · {hospital.trauma_level}
+                </span>
               </div>
               <div className="kv-row">
-                <span style={{ color: "var(--muted)" }}>ETA / Distance</span>
-                <strong>
-                  {hospital.eta_minutes ?? 6} min ({hospital.distance_km ?? 2.8} km)
-                </strong>
-              </div>
-              <div className="kv-row">
-                <span style={{ color: "var(--muted)" }}>Trauma &amp; Scheme</span>
-                <span className="pill green">PM-RAHAT Designated · {hospital.trauma_level}</span>
-              </div>
-              <div className="kv-row">
-                <span style={{ color: "var(--muted)" }}>Pre-Alert Status</span>
-                <strong>{hospital.pre_alerted_at ? "Pre-alerted ✓" : "Pending"}</strong>
+                <span className="kv-label">Pre-alert</span>
+                <span className="kv-value">{hospital.pre_alerted_at ? "Sent to the emergency desk" : "Not sent"}</span>
               </div>
             </>
           ) : (
-            <div style={{ color: "var(--muted)", fontSize: "0.85rem" }}>
-              Trigger a bystander call to locate and pre-alert the nearest PM-RAHAT hospital.
-            </div>
+            <p className="hint">When the caller gives a location, the agent connects 112 and alerts the nearest covered hospital.</p>
           )}
-        </div>
-
-        <div className="card">
-          <div className="card-title">
-            <h3>Good Samaritan Protection (MV Act §134A)</h3>
-            <span className="pill green">
-              <ShieldCheck size={13} /> ₹25,000 Award Eligible
-            </span>
-          </div>
-          <p style={{ fontSize: "0.84rem", color: "var(--muted)", margin: "0 0 8px" }}>
-            No police detention, no forced witness appearance, and zero hospital deposit demanded from
-            bystanders helping within the golden hour.
+          <p className="hint">
+            Sample hospital list for the demo. 112 and doctors decide where the patient goes; scheme cover never overrides
+            that.
           </p>
-          <span className="citation-tag">MV Act §134A &amp; MoRTH Good Samaritan Rules 2020</span>
         </div>
 
         <div className="card">
-          <div className="card-title">
-            <h3>Safety Guardrail</h3>
-            <span className="pill amber">
-              <AlertTriangle size={13} /> Non-Diagnostic Only
-            </span>
+          <div className="section-head">
+            <ShieldCheck size={15} /> The helper is protected <span className="tag">MV Act §134A</span>
           </div>
-          <p style={{ fontSize: "0.84rem", color: "var(--muted)", margin: 0 }}>
-            First-aid instructions strictly follow MoHFW/Red Cross approved bystander protocols alongside
-            112 dispatch. Doctors always make clinical decisions.
+          <ul className="plain-list">
+            <li>No detention by police and no forced witness role.</li>
+            <li>No need to give personal details.</li>
+            <li>The hospital cannot ask the helper for money.</li>
+            <li>₹25,000 reward for bringing a victim in the golden hour.</li>
+          </ul>
+        </div>
+
+        <div className="card">
+          <div className="section-head">
+            <AlertTriangle size={15} /> Safe guidance only
+          </div>
+          <p className="hint">
+            First aid comes only from an approved protocol, always alongside 112. The agent never diagnoses; doctors make
+            every clinical decision.
           </p>
         </div>
       </div>

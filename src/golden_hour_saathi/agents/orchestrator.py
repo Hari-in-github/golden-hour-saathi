@@ -281,7 +281,7 @@ class AgentOrchestrator:
             else:
                 name_match = re.search(r"(?:name|patient)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)", user_text)
                 age_match = re.search(r"\b(\d{2})\b", user_text)
-                patient_name = name_match.group(1) if name_match else (case.patient.name if case.patient.name != "Unknown Accident Victim" else "Ramesh Kumar")
+                patient_name = name_match.group(1) if name_match else None
                 age = int(age_match.group(1)) if age_match else (case.patient.age or 35)
                 fam_lang = "ta" if "tamil" in lower else ("hi" if "hindi" in lower else case.patient.family_language.value)
                 req = await self.toolkit.request_or_execute_open_pm_rahat_and_edar(

@@ -41,10 +41,11 @@ class MockEDARClient:
             case.police.station_name = station_name
         if window_hours is not None:
             case.police.confirmation_window_hours = window_hours
-        elif case.patient.is_hit_and_run:
-            case.police.confirmation_window_hours = POLICE_WINDOW_SIMPLE_HOURS
-        else:
+        elif case.treatment.life_threatening:
+            # Extended window only when the hospital administrator declared the case life-threatening.
             case.police.confirmation_window_hours = POLICE_WINDOW_SERIOUS_HOURS
+        else:
+            case.police.confirmation_window_hours = POLICE_WINDOW_SIMPLE_HOURS
 
         if not case.police.edar_id:
             case.police.edar_id = f"EDAR-{case.district[:3].upper()}-{uuid.uuid4().hex[:5].upper()}"
@@ -70,6 +71,8 @@ class MockEDARClient:
             self.send_edar(case)
         case.police.officer_name = officer_name
         case.police.confirmed_at = now
+        case.police.decision = "confirmed"
+        case.police.decided_at = now
         case.police.spoken_confirmation_transcript = spoken_transcript
         case.claim.police_confirmation_attached = True
         advance_funnel_stage(case, FunnelStage.POLICE_CONFIRMED)

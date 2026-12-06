@@ -71,9 +71,11 @@ def test_rest_lifecycle_and_dashboard(tmp_path: Path) -> None:
         assert conf.json()["tx_id"].startswith("TX-")
 
         # Fast-forward police clock to 45h elapsed -> near timeout
-        adv = client.post("/api/cases/CASE-API-1/advance-clock", json={"police_hours_elapsed": 45.0})
+        # Not declared life-threatening: 24 h window, so 21 h elapsed is near timeout.
+        adv = client.post("/api/cases/CASE-API-1/advance-clock", json={"police_hours_elapsed": 21.0})
         assert adv.status_code == 200
         assert adv.json()["police_clock"]["is_near_timeout"] is True
+        assert adv.json()["police_status"] == "pending"
 
         # Staff Copilot Q&A
         ask = client.post(
@@ -157,3 +159,16 @@ def test_failed_gemini_is_reported_not_simulated(tmp_path: Path, monkeypatch: py
         msg = ws.receive_json()
         assert msg["type"] == "session_error"
         assert "credentials" in msg["message"]
+
+
+def test_police_timeout_is_not_rejection(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "timeout.db", seed=True)
+    with TestClient(app) as client:
+        client.post("/api/cases", json={"case_id": "CASE-T1", "district": "Lucknow", "patient_name": "Ravi"})
+        pending = client.post(
+            "/api/cases/CASE-T1/turn",
+            json={"role": "desk_copilot", "text": "Patient Ravi age 40 NH-44 crash, family speaks Hindi"},
+        ).json()["pending_action"]
+        client.post("/api/cases/CASE-T1/confirm", json={"action_id": pending["action_id"]})
+        late = client.post("/api/cases/CASE-T1/advance-clock", json={"police_hours_elapsed": 25.0}).json()
+        assert late["police_status"] == "timed_out"

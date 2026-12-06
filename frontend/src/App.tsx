@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Headset, LayoutDashboard, Stethoscope } from "lucide-react";
+import { Activity, Headset, LayoutDashboard, PhoneOutgoing, Stethoscope, Wallet } from "lucide-react";
 import { api } from "./api";
+import { CaseJourney } from "./components/CaseJourney";
 import { BystanderScreen } from "./screens/BystanderScreen";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DeskCopilotScreen } from "./screens/DeskCopilotScreen";
 import type { AccidentCase, CaseDetailResponse, DashboardOverviewResponse } from "./types";
 
-type TabId = "bystander" | "desk" | "dashboard";
+type TabId = "bystander" | "desk" | "police" | "claim" | "dashboard";
 
 export function App() {
   const [tab, setTab] = useState<TabId>("bystander");
@@ -70,7 +71,7 @@ export function App() {
       district: "Lucknow",
       caller_language: "hi-en",
       crash_location: "NH-44 Km 18",
-      patient_name: "Unknown Accident Victim",
+      patient_name: "Unidentified patient",
       family_language: "ta",
     });
     setActiveCaseId(res.case.case_id);
@@ -87,33 +88,27 @@ export function App() {
           </div>
           <div>
             <h1>Golden Hour Saathi</h1>
-            <span>Gemini Live Voice Agents · Crash to Compensation</span>
+            <span>From roadside rescue to claim, in every language</span>
           </div>
         </div>
 
-        <nav className="nav-tabs" aria-label="Primary screens">
-          <button
-            className={`nav-tab ${tab === "bystander" ? "active" : ""}`}
-            onClick={() => setTab("bystander")}
-          >
-            <Headset size={15} /> 1. Bystander Call
-          </button>
-          <button
-            className={`nav-tab ${tab === "desk" ? "active" : ""}`}
-            onClick={() => setTab("desk")}
-          >
-            <Stethoscope size={15} /> 2. Desk / Police / Claim
-          </button>
-          <button
-            className={`nav-tab ${tab === "dashboard" ? "active" : ""}`}
-            onClick={() => setTab("dashboard")}
-          >
-            <LayoutDashboard size={15} /> 3. District Dashboard
-          </button>
+        <nav className="nav-tabs" aria-label="Screens">
+          {(
+            [
+              ["bystander", <Headset size={15} key="i" />, "Roadside call"],
+              ["desk", <Stethoscope size={15} key="i" />, "Hospital desk"],
+              ["police", <PhoneOutgoing size={15} key="i" />, "Police call"],
+              ["claim", <Wallet size={15} key="i" />, "Claim & family"],
+              ["dashboard", <LayoutDashboard size={15} key="i" />, "District view"],
+            ] as [TabId, React.ReactNode, string][]
+          ).map(([id, icon, label]) => (
+            <button key={id} className={`nav-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
+              {icon} {label}
+            </button>
+          ))}
         </nav>
 
         <div className="topbar-meta">
-          <span className="pill amber">Case: {activeCaseId}</span>
           <span className={`pill ${aiMode === "mock" ? "red" : "green"}`}>
             AI: {aiMode === "mock" ? "No Gemini credentials" : `Gemini on ${aiMode === "vertex" ? "Vertex AI" : "Gemini API"}`}
           </span>
@@ -121,6 +116,7 @@ export function App() {
       </header>
 
       <main className="main-container">
+        {tab !== "dashboard" && <CaseJourney detail={caseDetail} active={tab} onSelect={(t) => setTab(t)} />}
         {tab === "bystander" && (
           <BystanderScreen
             caseDetail={caseDetail}
@@ -128,8 +124,10 @@ export function App() {
             onNewCrashCall={handleCreateFreshDemoCase}
           />
         )}
-        {tab === "desk" && (
+        {(tab === "desk" || tab === "police" || tab === "claim") && (
           <DeskCopilotScreen
+            key={tab}
+            role={tab === "desk" ? "desk_copilot" : tab === "police" ? "police_caller" : "claim_family"}
             caseDetail={caseDetail}
             onRefreshCase={refreshCase}
             onCaseUpdated={handleCaseUpdatedFromWs}

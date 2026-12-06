@@ -32,6 +32,11 @@ async def test_end_to_end_mocked_gov_integrations() -> None:
     assert case.stage == FunnelStage.CASE_REGISTERED
 
     edar = MockEDARClient()
+    # Not declared life-threatening: the police window is 24 h (PM-RAHAT guidelines).
+    assert edar.send_edar(AccidentCase(case_id="CASE-INT-0"), station_name="Station 14").window_hours == 24
+    # Declared life-threatening by the hospital administrator: 48 h.
+    case.treatment.life_threatening = True
+    case.treatment.life_threatening_declared_by = "Hospital administrator"
     edar_res = edar.send_edar(case, station_name="Station 14")
     assert edar_res.edar_id.startswith("EDAR-")
     assert edar_res.window_hours == 48

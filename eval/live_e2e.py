@@ -45,7 +45,7 @@ SCENES = [
     (
         "desk_copilot",
         [
-            "Naya accident patient aaya hai. Naam Ramesh Kumar, umar pentees saal, NH-44 par bike accident, sir mein chot. Family Tamil bolti hai. PM-RAHAT case khol do.",
+            "Ek anjaan patient aaya hai, behosh hai, koi ID nahi hai. Lagbhag tees saal ka aadmi, NH-44 par bike accident, sir mein chot. Dr. Rao ne ise life-threatening declare kiya hai. PM-RAHAT case khol do.",
             "Haan, sab sahi hai, kar do.",
         ],
     ),
@@ -184,6 +184,10 @@ async def main() -> int:
     checks = {
         "112 connected + hospital alerted": bool(case.get("emergency_112_connected") and case.get("hospital")),
         "PM-RAHAT case opened (TMS treatment ID)": bool(case["treatment"].get("pm_rahat_tx_id")),
+        "opened as unidentified patient": case["patient"].get("identity_status") == "unidentified",
+        "life-threatening declared by staff, 48 h window": bool(
+            case["treatment"].get("life_threatening") and case["police"].get("confirmation_window_hours") == 48
+        ),
         "eDAR sent to police": bool(case["police"].get("edar_sent_at")),
         "family told 'no deposit'": bool(case["treatment"].get("no_deposit_notified_family")),
         "police confirmation recorded": bool(case["police"].get("confirmed_at")),

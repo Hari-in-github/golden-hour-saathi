@@ -7,7 +7,20 @@
     "citation": "PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)",
     "title": "Cashless Trauma Treatment up to ₹1.5 Lakh for 7 Days",
     "content": "Every victim of a motor vehicle road accident on any category of road is entitled to cashless stabilization and trauma treatment at any designated/empanelled hospital up to ₹1,50,000 for a maximum of 7 days from the date of accident. Hospitals must NOT demand any upfront deposit or advance payment from the victim, family, or Good Samaritan.",
-    "keywords": ["pm-rahat", "cashless", "deposit", "no deposit", "1.5 lakh", "150000", "7 days", "free treatment", "advance", "billing", "tamil", "hindi"]
+    "keywords": [
+      "pm-rahat",
+      "cashless",
+      "deposit",
+      "no deposit",
+      "1.5 lakh",
+      "150000",
+      "7 days",
+      "free treatment",
+      "advance",
+      "billing",
+      "tamil",
+      "hindi"
+    ]
   },
   {
     "id": "pm_rahat_sc_mandate_02",
@@ -17,7 +30,16 @@
     "citation": "SC Trauma Care Order (May 2026) & NHA Circular §5.3",
     "title": "Right to Life Golden-Hour Care & Post-7-Day Handover",
     "content": "Under the May 2026 Supreme Court mandate affirming emergency trauma care as part of Article 21 Right to Life, states must operate PM-RAHAT in full. When treatment approaches ₹1,50,000 or Day 7, the hospital desk must prepare a seamless handover to AB-PMJAY (if eligible), private motor/health insurance, or the State Trauma Fund without interrupting emergency care.",
-    "keywords": ["supreme court", "handover", "pm-jay", "day 7", "limit", "cap", "insurance", "article 21"]
+    "keywords": [
+      "supreme court",
+      "handover",
+      "pm-jay",
+      "day 7",
+      "limit",
+      "cap",
+      "insurance",
+      "article 21"
+    ]
   },
   {
     "id": "edar_police_clock_03",
@@ -26,8 +48,19 @@
     "section": "Section 5 — Police Confirmation Window (24h / 48h)",
     "citation": "TMS 2.0 – eDAR SOP §5.1-§5.4",
     "title": "24/48-Hour Police eDAR Confirmation & Escalation",
-    "content": "Upon opening a PM-RAHAT case in TMS 2.0, the hospital transmits the Treatment ID and patient crash details to the jurisdictional police station via eDAR. The police officer must confirm accident details within 24 hours (simple/hit-and-run cases) or 48 hours (serious/highway cases). Lapsed confirmations escalate to the District Collector / Nodal Officer and jeopardize claim settlement.",
-    "keywords": ["edar", "police", "24 hour", "48 hour", "confirmation", "window", "timeout", "collector", "tx id", "tms 2.0"]
+    "content": "Upon opening a PM-RAHAT case in TMS 2.0, the hospital sends the Treatment ID and crash details to the jurisdictional police station through eDAR. The police must authenticate that the patient is a road accident victim within 24 hours of receiving the request, or 48 hours when the hospital administrator has classified the case as life-threatening. Only preliminary details are needed; an FIR is not a prerequisite. If the window lapses with no response, PM-RAHAT cover stops (timeout), but eligible treatment already given stays reimbursable.",
+    "keywords": [
+      "edar",
+      "police",
+      "24 hour",
+      "48 hour",
+      "confirmation",
+      "window",
+      "timeout",
+      "collector",
+      "tx id",
+      "tms 2.0"
+    ]
   },
   {
     "id": "sha_claim_settlement_04",
@@ -37,7 +70,17 @@
     "citation": "NHA SHA Claim Settlement SOP §6.1-§6.3",
     "title": "Claim Pack Verification & 10-Day Reimbursement",
     "content": "To avoid rejection (~20% historical rejection due to missing paperwork), the hospital claim pack must include: (1) valid PM-RAHAT Treatment ID, (2) police eDAR confirmation, (3) itemized hospital bills capped at ₹1,50,000, and (4) clinical/discharge summary. Verified claims are routed to SHA/GIC for settlement within 10 days.",
-    "keywords": ["claim", "sha", "gic", "10 days", "settlement", "bills", "discharge summary", "rejection", "ineligible"]
+    "keywords": [
+      "claim",
+      "sha",
+      "gic",
+      "10 days",
+      "settlement",
+      "bills",
+      "discharge summary",
+      "rejection",
+      "ineligible"
+    ]
   },
   {
     "id": "good_samaritan_law_05",
@@ -47,7 +90,17 @@
     "citation": "MV Act §134A & MoRTH Good Samaritan Rules 2020",
     "title": "Good Samaritan Legal Protection from Police & Hospital Harassment",
     "content": "A Good Samaritan who assists or transports a road-accident victim has full statutory protection against civil or criminal liability. Police cannot compel the bystander to reveal personal details, stay at the station, or become a witness against their will. Hospitals cannot ask the Good Samaritan for money, registration fees, or deposits.",
-    "keywords": ["good samaritan", "bystander", "police fear", "134a", "protection", "harassment", "witness", "identity", "reward"]
+    "keywords": [
+      "good samaritan",
+      "bystander",
+      "police fear",
+      "134a",
+      "protection",
+      "harassment",
+      "witness",
+      "identity",
+      "reward"
+    ]
   },
   {
     "id": "good_samaritan_reward_06",
@@ -57,7 +110,15 @@
     "citation": "MoRTH Good Samaritan Award Scheme §4",
     "title": "₹25,000 Good Samaritan Award Filing",
     "content": "A Good Samaritan who saves a life by shifting a victim of a fatal/major motor accident to hospital within the golden hour is eligible for a ₹25,000 award and appreciation certificate. Filing requires the hospital admission acknowledgment certificate and police acknowledgment forwarded to the District Level Appraisal Committee.",
-    "keywords": ["25000", "25,000", "award", "reward", "certificate", "good samaritan", "appraisal"]
+    "keywords": [
+      "25000",
+      "25,000",
+      "award",
+      "reward",
+      "certificate",
+      "good samaritan",
+      "appraisal"
+    ]
   },
   {
     "id": "first_aid_bleeding_07",
@@ -67,7 +128,18 @@
     "citation": "Approved Trauma First-Aid Protocol §1-§2",
     "title": "Bleeding Control & 112 Dispatch (Non-Diagnostic)",
     "content": "Step 1: Ensure scene safety away from moving traffic and immediately alert 112. Step 2: Do NOT diagnose medical conditions. Step 3: For severe bleeding, press firmly and continuously on the wound using a clean cloth or bandage. If blood soaks through, add another cloth on top without removing the first. Keep the victim calm until ambulance/hospital arrival.",
-    "keywords": ["first aid", "bleeding", "khoon", "blood", "pressure", "cloth", "112", "ambulance", "wound", "trauma"]
+    "keywords": [
+      "first aid",
+      "bleeding",
+      "khoon",
+      "blood",
+      "pressure",
+      "cloth",
+      "112",
+      "ambulance",
+      "wound",
+      "trauma"
+    ]
   },
   {
     "id": "first_aid_unconscious_08",
@@ -77,7 +149,17 @@
     "citation": "Approved Trauma First-Aid Protocol §3-§4",
     "title": "Unconscious Victim Breathing Check & Spinal/Helmet Precaution",
     "content": "Check if the victim responds to voice and is breathing normally (look for chest rise). Do NOT remove a motorcycle helmet unless the victim is not breathing or airway is blocked. Avoid twisting the neck or back. Do NOT give water, tea, or food to an unconscious or severely injured victim. If breathing normally and no spinal injury is suspected, keep airway clear.",
-    "keywords": ["unconscious", "behosh", "breathing", "saans", "helmet", "neck", "spinal", "water", "first aid"]
+    "keywords": [
+      "unconscious",
+      "behosh",
+      "breathing",
+      "saans",
+      "helmet",
+      "neck",
+      "spinal",
+      "water",
+      "first aid"
+    ]
   },
   {
     "id": "compensation_hit_and_run_09",
@@ -87,7 +169,18 @@
     "citation": "MoRTH Hit-and-Run Scheme 2022 §3-§5",
     "title": "Hit-and-Run Compensation: ₹2 Lakh Death / ₹50,000 Grievous Hurt",
     "content": "In hit-and-run cases where the offending vehicle cannot be traced, families are entitled to fixed Solatium compensation of ₹2,00,000 for death and ₹50,000 for grievous hurt. Submit Form I with FIR/eDAR, injury or post-mortem report, and claimant bank/Aadhaar details to the Claims Enquiry Officer (SDM/Tehsildar) for GIC DBT payout.",
-    "keywords": ["hit and run", "hit-and-run", "2 lakh", "200000", "50000", "50,000", "solatium", "sdm", "compensation", "family"]
+    "keywords": [
+      "hit and run",
+      "hit-and-run",
+      "2 lakh",
+      "200000",
+      "50000",
+      "50,000",
+      "solatium",
+      "sdm",
+      "compensation",
+      "family"
+    ]
   },
   {
     "id": "compensation_mact_10",
@@ -97,6 +190,90 @@
     "citation": "MV Act §159 & §166 (DAR-MACT Rules)",
     "title": "MACT Compensation Claim & Required Documents",
     "content": "When the offending vehicle is known, victims or families can claim full compensation before the Motor Accident Claims Tribunal (MACT) against the third-party insurer/owner. Police transmit the eDAR/DAR directly to MACT. Families should preserve the FIR, eDAR number, hospital bills, discharge/disability records, and income proof, and file within 6 months (or seek legal aid via DLSA).",
-    "keywords": ["mact", "tribunal", "compensation", "dar", "insurance", "third party", "dlsa", "legal aid", "family"]
+    "keywords": [
+      "mact",
+      "tribunal",
+      "compensation",
+      "dar",
+      "insurance",
+      "third party",
+      "dlsa",
+      "legal aid",
+      "family"
+    ]
+  },
+  {
+    "id": "treatment_starts_immediately_11",
+    "keywords": [
+      "stabilization",
+      "immediately",
+      "pre-authorization",
+      "unidentified",
+      "unknown",
+      "identity",
+      "aadhaar",
+      "no id",
+      "unconscious"
+    ],
+    "source_title": "MoRTH PM-RAHAT Implementation Guidelines (S.O. 2489(E), 4 June 2025)",
+    "category": "pm_rahat",
+    "section": "§7.2-§7.3",
+    "citation": "PM-RAHAT Guidelines §7.2-§7.3 (MoRTH S.O. 2489(E), 4 June 2025)",
+    "title": "Treatment starts immediately; identity is not required",
+    "content": "A designated hospital must begin stabilisation treatment immediately, without waiting for police confirmation or pre-authorisation. Personal details are collected where possible without delaying treatment; an unconscious or unidentified patient is treated and registered, and police work to identify the victim and contact the family."
+  },
+  {
+    "id": "life_threatening_exception_12",
+    "keywords": [
+      "life-threatening",
+      "life threatening",
+      "serious",
+      "surgery",
+      "48",
+      "extended",
+      "critical"
+    ],
+    "source_title": "MoRTH PM-RAHAT Implementation Guidelines (S.O. 2489(E), 4 June 2025)",
+    "category": "pm_rahat",
+    "section": "§6.7",
+    "citation": "PM-RAHAT Guidelines §6.7 (MoRTH S.O. 2489(E))",
+    "title": "Life-threatening cases: decided by the hospital administrator",
+    "content": "If the hospital administrator determines that stabilisation alone is insufficient and delay could cost the patient's life, the case is marked life-threatening in TMS: broader treatment packages become available before police confirmation and the police window extends to 48 hours, with eDAR escalating the pending request to senior police. This is a clinical and administrative decision, never the AI's."
+  },
+  {
+    "id": "timeout_vs_rejection_13",
+    "keywords": [
+      "timeout",
+      "timed out",
+      "no response",
+      "rejected",
+      "reject",
+      "liable",
+      "bill"
+    ],
+    "source_title": "MoRTH PM-RAHAT Implementation Guidelines (S.O. 2489(E), 4 June 2025)",
+    "category": "pm_rahat",
+    "section": "§7.7 and §9.6",
+    "citation": "PM-RAHAT Guidelines §7.7 and §9.6 (MoRTH S.O. 2489(E))",
+    "title": "Police timeout is not the same as police rejection",
+    "content": "If police do not respond in time, PM-RAHAT cover ends but eligible stabilisation (and qualifying life-threatening) treatment already given can be reimbursed. If police find the patient was not a road accident victim, cover ends and the cost may fall on the patient, but qualifying life-threatening treatment given before the decision is protected. Such cases go to authorised financial review; the patient is never billed automatically."
+  },
+  {
+    "id": "compensation_separate_14",
+    "keywords": [
+      "compensation",
+      "1.5 lakh",
+      "cash",
+      "bank",
+      "add",
+      "total",
+      "money to family"
+    ],
+    "source_title": "Compensation to Victims of Hit and Run Motor Accidents Scheme, 2022",
+    "category": "compensation",
+    "section": "Scheme scope and adjustment against treatment claims",
+    "citation": "Compensation to Victims of Hit and Run Motor Accidents Scheme, 2022",
+    "title": "Treatment cover and compensation are separate",
+    "content": "PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, not cash to the victim. Hit-and-run compensation (₹2,00,000 for death, ₹50,000 for grievous hurt) is a separate scheme with its own application; the amounts are not added together, and the rules allow certain treatment claims to be adjusted against the compensation."
   }
 ]

@@ -1,370 +1,202 @@
-import { useState } from "react";
-import { CheckCircle2, Clock, FileCheck2, Mic, MicOff, ShieldAlert, Stethoscope, Wallet } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { CaseStatusPanel } from "../components/CaseStatusPanel";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
-interface Props {
+type StaffRole = Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
+
+const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; icon: React.ReactNode; prompts: { label: string; text: string }[] }> = {
+  desk_copilot: {
+    title: "Hospital emergency desk",
+    who: "Used by: emergency staff, while the patient is being treated",
+    intro:
+      "Speak the patient's details hands-free. The agent opens the PM-RAHAT case, sends the police request and tells the family about free treatment, each only after you say “haan”.",
+    icon: <Stethoscope size={18} />,
+    prompts: [
+      {
+        label: "Unidentified patient, life-threatening",
+        text: "Ek anjaan patient aaya hai, behosh, koi ID nahi. Lagbhag 30 saal ka aadmi, NH-44 bike accident, sir mein chot. Dr. Rao ne life-threatening declare kiya hai. PM-RAHAT case khol do. Family Tamil bolti hai.",
+      },
+      { label: "Check cover left", text: "Kitna cover bacha hai aur kitne din?" },
+      { label: "Hand off to doctor", text: "Patient ko Dr. Ananya Rao ko hand off kar do." },
+    ],
+  },
+  police_caller: {
+    title: "Police verification call",
+    who: "An outbound phone call to the station officer: the officer only answers the phone",
+    intro:
+      "The agent explains the case and records what the officer decides: confirm, ask for more information, or reject. It never decides for the police.",
+    icon: <PhoneOutgoing size={18} />,
+    prompts: [
+      { label: "Officer confirms", text: "Main SI Vikram, Station 14 se. NH-44 wala accident maine verify kar liya hai, main confirm karta hoon." },
+      { label: "Officer needs details", text: "Main SI Vikram. Pehle accident ka exact time aur jagah bataiye, tab confirm karunga." },
+      { label: "Officer rejects", text: "Main SI Vikram. Yeh road accident nahi tha, ghar par girne se chot lagi hai. Main reject karta hoon." },
+      { label: "Time left?", text: "Police confirmation ke liye kitna time bacha hai?" },
+    ],
+  },
+  claim_family: {
+    title: "Claim & family",
+    who: "Used by: hospital billing, and the family in their own language",
+    intro:
+      "Checks the hospital's claim against the scheme rules before it is submitted, and explains the family's separate compensation route.",
+    icon: <Wallet size={18} />,
+    prompts: [
+      { label: "Is the claim ready?", text: "Is the PM-RAHAT claim pack ready to submit?" },
+      { label: "Family compensation", text: "Family ko kya compensation mil sakta hai?" },
+      { label: "Is ₹1.5 lakh paid to us?", text: "Kya 1.5 lakh rupaye family ke account mein aayenge?" },
+    ],
+  },
+};
+
+export function DeskCopilotScreen({
+  role,
+  caseDetail,
+  onRefreshCase,
+  onCaseUpdated,
+}: {
+  role: StaffRole;
   caseDetail: CaseDetailResponse | null;
   onRefreshCase: (caseId: string) => Promise<void>;
-  onCaseUpdated: (updated: AccidentCase) => void;
-}
-
-export function DeskCopilotScreen({ caseDetail, onRefreshCase, onCaseUpdated }: Props) {
+  onCaseUpdated?: (c: AccidentCase) => void;
+}) {
   const caseId = caseDetail?.case.case_id ?? "CASE-TX-0098";
-  const [activeRole, setActiveRole] = useState<RoleAgent>("desk_copilot");
+  const copy = ROLE_COPY[role];
   const [textInput, setTextInput] = useState("");
-  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
 
-  const {
-    status,
-    mode,
-    modeDetail,
-    micActive,
-    lastLatencyMs,
-    toggleMic,
-    transcripts,
-    pendingAction,
-    lastHandoff,
-    sendText,
-    confirmPending,
-  } = useVoiceSession(activeRole, caseId, onCaseUpdated);
+  const { mode, modeDetail, micActive, lastLatencyMs, toggleMic, transcripts, pendingAction, sendText, confirmPending } =
+    useVoiceSession(role, caseId, onCaseUpdated);
 
-  const c = caseDetail?.case;
-  const polClock = caseDetail?.police_clock;
-  const cov = caseDetail?.treatment_coverage;
-  const claimElig = caseDetail?.claim_eligibility;
-  const compRoutes = caseDetail?.compensation_routes ?? [];
+  useEffect(() => {
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
+  }, [transcripts]);
 
-  const handleConfirm = async (actionId?: string) => {
+  const send = (text: string) => {
+    if (!text.trim()) return;
+    sendText(text.trim());
+    setTextInput("");
+  };
+
+  const handleConfirm = (actionId?: string) => {
     // One confirmation path: the voice session executes it and tells the agent.
     confirmPending(actionId);
     window.setTimeout(() => void onRefreshCase(caseId), 800);
   };
 
-  const handleAdvanceClock = async (payload: {
-    police_hours_elapsed?: number;
-    treatment_days_elapsed?: number;
-    add_spend_inr?: number;
-  }) => {
-    setBusyMsg("Updating simulated clock...");
+  const handleAdvanceClock = async (payload: { police_hours_elapsed?: number; treatment_days_elapsed?: number; add_spend_inr?: number }) => {
     await api.advanceClock(caseId, payload);
     await onRefreshCase(caseId);
-    setBusyMsg(null);
   };
 
+  const log = caseDetail?.case.audit_log ?? [];
+
   return (
-    <div className="grid-2">
-      {/* Left: Hands-free Copilot + Case Live State */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <div className="card">
-          <div className="card-title">
+    <div className="workspace">
+      <div className="panel-stack">
+        <div className="card agent-card">
+          <div className="agent-head">
+            <div className="agent-icon">{copy.icon}</div>
             <div>
-              <h2>Emergency-Desk, Police &amp; Claim Agents</h2>
-              <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-                Case {caseId} · Read-back before every action · Session {status}
-              </span>
-              <div style={{ display: "flex", gap: 8, marginTop: 6, alignItems: "center" }}>
-                <VoiceModeBadge mode={mode} detail={modeDetail} />
-                <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 1000 ? "green" : "amber"}`}>
-                  {lastLatencyMs !== null ? `Reply in ${(lastLatencyMs / 1000).toFixed(2)} s` : "Latency: speak to measure"}
-                </span>
-              </div>
+              <h2>{copy.title}</h2>
+              <div className="muted small">{copy.who}</div>
             </div>
-            <select
-              className="select"
-              value={activeRole}
-              onChange={(e) => setActiveRole(e.target.value as RoleAgent)}
-              aria-label="Active frontline agent"
-            >
-              <option value="desk_copilot">2. Emergency-Desk Copilot</option>
-              <option value="police_caller">3. Police Caller (24/48h)</option>
-              <option value="claim_family">4. Claim &amp; Family Agent</option>
-            </select>
+            <div className="agent-badges">
+              <VoiceModeBadge mode={mode} detail={modeDetail} />
+              <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 2000 ? "green" : "amber"}`}>
+                {lastLatencyMs !== null ? `Reply in ${(lastLatencyMs / 1000).toFixed(1)} s` : "Reply time: speak to measure"}
+              </span>
+            </div>
           </div>
+          <p className="intro">{copy.intro}</p>
 
-          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-            <button className={`btn ${micActive ? "danger" : "primary"}`} onClick={() => toggleMic()}>
-              {micActive ? <MicOff size={16} /> : <Mic size={16} />}
-              {micActive ? "Stop mic" : "Speak hands-free (live mic)"}
-            </button>
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-            <button
-              className="btn sm"
-              onClick={() =>
-                sendText("Patient Ramesh Kumar age 35 bike crash NH-44, family speaks Tamil", "hi-en")
-              }
-            >
-              Speak: Open PM-RAHAT + eDAR
-            </button>
-            <button
-              className="btn sm"
-              onClick={() =>
-                sendText("SI Vikram verified and confirmed this NH-44 crash", "hi-en")
-              }
-            >
-              Police: Record Spoken Confirm
-            </button>
-            <button
-              className="btn sm"
-              onClick={() => sendText("Check and submit PM-RAHAT claim", "en")}
-            >
-              Claim: Package &amp; Submit
-            </button>
-            <button
-              className="btn sm"
-              onClick={() => sendText("Hand off to doctor", "en")}
-            >
-              Hand off to Doctor
-            </button>
-            <button
-              className="btn sm"
-              onClick={() => sendText("Tell family about hit-and-run or MACT compensation", "en")}
-            >
-              Family Compensation Guide
-            </button>
-          </div>
+          <button className={`mic-btn ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
+            {micActive ? <MicOff size={20} /> : <Mic size={20} />}
+            {micActive ? "Listening… tap to stop" : "Tap to speak"}
+          </button>
 
-          <div className="transcript-box" style={{ height: 230 }}>
-            {transcripts.length === 0 && (
-              <div style={{ color: "var(--muted)", fontSize: "0.84rem", margin: "auto", textAlign: "center" }}>
-                Speak hands-free or tap an action above. Every state change requires explicit read-back
-                confirmation (&ldquo;Haan&rdquo; / Confirm button).
-              </div>
-            )}
-            {transcripts.map((item) => (
-              <div key={item.id} className={`bubble ${item.speaker}`}>
-                <div style={{ fontSize: "0.72rem", color: "var(--muted)", marginBottom: 2 }}>
-                  {item.speaker} {item.latencyMs ? `· ${item.latencyMs} ms` : ""}
-                </div>
-                <div>{item.text}</div>
-                {item.citations && item.citations.length > 0 && (
-                  <div>
-                    {item.citations.map((cit) => (
-                      <span key={cit} className="citation-tag">
-                        {cit}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+          <div className="prompt-row" aria-label="Example lines">
+            {copy.prompts.map((p) => (
+              <button key={p.label} className="chip" onClick={() => send(p.text)} title={p.text}>
+                {p.label}
+              </button>
             ))}
+          </div>
+
+          <div className="transcript-box" ref={transcriptRef}>
+            {transcripts.length === 0 && <div className="empty">Speak, or tap an example line above to send it as text.</div>}
+            {transcripts.map((item) =>
+              item.speaker === "system" ? (
+                <div key={item.id} className="sys-line">
+                  {item.text}
+                </div>
+              ) : (
+                <div key={item.id} className={`bubble ${item.speaker}`}>
+                  <div className="bubble-meta">
+                    {item.speaker === "user" ? "Speaker" : "Agent"}
+                    {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
+                  </div>
+                  <div>{item.text}</div>
+                </div>
+              )
+            )}
           </div>
 
           {pendingAction && (
             <div className="confirm-banner">
-              <div style={{ fontSize: "0.86rem", fontWeight: 600 }}>
-                Read-Back Confirmation Required ({pendingAction.tool_name})
-              </div>
-              <div style={{ fontSize: "0.84rem" }}>{pendingAction.readback_text}</div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button className="btn success sm" onClick={() => handleConfirm(pendingAction.action_id)}>
-                  <CheckCircle2 size={14} /> Confirm &amp; Execute (&ldquo;Haan&rdquo;)
+              <div className="confirm-title">Waiting for confirmation: nothing has happened yet</div>
+              <div>{pendingAction.readback_text}</div>
+              <div className="confirm-actions">
+                <button className="btn success" onClick={() => handleConfirm(pendingAction.action_id)}>
+                  <CheckCircle2 size={15} /> Confirm (&ldquo;haan&rdquo;)
                 </button>
-                <button className="btn sm" onClick={() => sendText("Haan, confirm kar do")}>
-                  Confirm via Voice (&ldquo;Haan&rdquo;)
-                </button>
+                <span className="muted small">or say &ldquo;haan, kar do&rdquo;</span>
               </div>
             </div>
           )}
 
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <div className="input-row">
             <input
               className="input"
-              style={{ flex: 1 }}
-              placeholder="Speak/type to desk copilot, police officer, or claim desk..."
+              placeholder="Or type here…"
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && textInput.trim()) {
-                  sendText(textInput.trim());
-                  setTextInput("");
-                }
-              }}
+              onKeyDown={(e) => e.key === "Enter" && send(textInput)}
+              aria-label="Type a message to the agent"
             />
-            <button
-              className="btn primary"
-              onClick={() => {
-                if (!textInput.trim()) return;
-                sendText(textInput.trim());
-                setTextInput("");
-              }}
-            >
-              Send
+            <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
+              <Send size={15} />
             </button>
           </div>
-
-          {lastHandoff && (
-            <div style={{ marginTop: 10 }} className="pill blue">
-              {lastHandoff}
-            </div>
-          )}
         </div>
 
-        {/* Audit Log */}
         <div className="card">
-          <div className="card-title">
-            <h3>Immutable Action &amp; Citation Log</h3>
-            <span className="pill">{c?.audit_log.length ?? 0} steps logged</span>
+          <div className="section-head">
+            Action log <span className="pill">{log.length} steps</span>
           </div>
           <div className="audit-list">
-            {(c?.audit_log ?? []).slice().reverse().map((evt) => (
-              <div key={evt.event_id} className="audit-item">
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-                  <strong>
-                    [{evt.actor_role}] {evt.action}
-                  </strong>
-                  <span className={`pill ${evt.confirmed_by_human ? "green" : "amber"}`}>
-                    {evt.confirmed_by_human ? "Confirmed ✓" : "Read-back"}
-                  </span>
+            {log
+              .slice()
+              .reverse()
+              .map((evt) => (
+                <div key={evt.event_id} className="audit-item">
+                  <div className="audit-top">
+                    <span className="audit-time">{new Date(evt.timestamp).toLocaleTimeString()}</span>
+                    <strong>{evt.action.replaceAll("_", " ")}</strong>
+                    <span className={`pill ${evt.confirmed_by_human ? "green" : "amber"}`}>
+                      {evt.confirmed_by_human ? "done" : "read-back"}
+                    </span>
+                  </div>
+                  <div className="muted">{evt.detail}</div>
                 </div>
-                <div style={{ color: "var(--muted)" }}>{evt.detail}</div>
-              </div>
-            ))}
+              ))}
           </div>
         </div>
       </div>
 
-      {/* Right: Slide-6 Emergency Desk Live Card */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <div className="card">
-          <div className="card-title">
-            <h3>Case Status Card — {c?.case_id}</h3>
-            <span className={`pill ${c?.stage === "claim_settled" ? "green" : "amber"}`}>
-              {c?.stage.replaceAll("_", " ")}
-            </span>
-          </div>
-
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Patient</span>
-            <strong>
-              {c?.patient.name} · {c?.patient.gender ?? "Male"} ~{c?.patient.age ?? 35} ·{" "}
-              {c?.patient.highway_or_road || "NH-44"}
-            </strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>PM-RAHAT (TMS 2.0)</span>
-            <strong>
-              {c?.treatment.pm_rahat_tx_id
-                ? `Case opened ✓ · ID ${c.treatment.pm_rahat_tx_id}`
-                : "Not yet opened"}
-            </strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>eDAR</span>
-            <strong>
-              {c?.police.edar_id
-                ? `Sent to ${c.police.station_name} ✓ · ${c.police.confirmation_window_hours}h window`
-                : "Pending"}
-            </strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Police Clock</span>
-            <span className={`pill ${polClock?.status_label === "completed" ? "green" : polClock?.status_label === "red" ? "red" : "amber"}`}>
-              <Clock size={12} />{" "}
-              {polClock?.status_label === "completed"
-                ? "Confirmed ✓"
-                : `${polClock?.remaining_hours ?? 48}h left`}
-            </span>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Family Notice</span>
-            <strong>
-              {c?.treatment.no_deposit_notified_family
-                ? `Told in ${c.treatment.family_notice_language ?? c.patient.family_language}: no deposit ✓`
-                : "Pending"}
-            </strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Doctor Handoff</span>
-            <strong>
-              <Stethoscope size={13} style={{ verticalAlign: "middle", marginRight: 4 }} />
-              {c?.treatment.handed_off_to_doctor ? c.treatment.doctor_name ?? "Handed off ✓" : "Pending"}
-            </strong>
-          </div>
-        </div>
-
-        {/* Deterministic ₹1.5L / 7-day Limit Tracker */}
-        <div className="card">
-          <div className="card-title">
-            <h3>
-              <Wallet size={15} style={{ verticalAlign: "middle", marginRight: 6 }} />
-              PM-RAHAT Limit &amp; Day-7 Tracker
-            </h3>
-            <span className="pill green">Code-computed</span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.86rem", marginBottom: 6 }}>
-            <strong>
-              ₹{(cov?.spend_inr ?? 0).toLocaleString("en-IN")} of ₹
-              {(cov?.cap_inr ?? 150000).toLocaleString("en-IN")}
-            </strong>
-            <span>Day {cov?.day_of_treatment ?? 1} of 7</span>
-          </div>
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${cov?.utilization_pct ?? 0}%` }} />
-          </div>
-          {cov?.handover_recommended && (
-            <div className="confirm-banner" style={{ marginTop: 10 }}>
-              <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                <ShieldAlert size={14} style={{ verticalAlign: "middle", marginRight: 5 }} />
-                Handover Recommended: {cov.handover_target}
-              </div>
-              {cov.alerts.map((al) => (
-                <div key={al} style={{ fontSize: "0.78rem" }}>
-                  {al}
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
-            <button
-              className="btn sm"
-              onClick={() => handleAdvanceClock({ police_hours_elapsed: 45 })}
-            >
-              Demo: Fast-forward Police 45h
-            </button>
-            <button
-              className="btn sm"
-              onClick={() => handleAdvanceClock({ treatment_days_elapsed: 5.5, add_spend_inr: 115000 })}
-            >
-              Demo: Day 6 + ₹1.15L Spend
-            </button>
-            {busyMsg && <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{busyMsg}</span>}
-          </div>
-        </div>
-
-        {/* Claim Pack & Family Compensation */}
-        <div className="card">
-          <div className="card-title">
-            <h3>
-              <FileCheck2 size={15} style={{ verticalAlign: "middle", marginRight: 6 }} />
-              SHA Claim Pack &amp; Compensation
-            </h3>
-            <span className={`pill ${claimElig?.eligible ? "green" : "amber"}`}>
-              {c?.claim.status === "settled"
-                ? `Settled ₹${c.claim.approved_inr.toLocaleString("en-IN")}`
-                : claimElig?.eligible
-                  ? "Ready to Submit"
-                  : "Checklist Pending"}
-            </span>
-          </div>
-          {claimElig && !claimElig.eligible && (
-            <ul style={{ margin: "0 0 10px", paddingLeft: 18, fontSize: "0.8rem", color: "#fcd34d" }}>
-              {claimElig.missing_requirements.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
-          )}
-          {compRoutes.map((r) => (
-            <div key={r.route_type} style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-              <strong>{r.route_type.toUpperCase()}:</strong> {r.description}
-            </div>
-          ))}
-        </div>
-      </div>
+      <CaseStatusPanel detail={caseDetail} onAdvanceClock={handleAdvanceClock} />
     </div>
   );
 }

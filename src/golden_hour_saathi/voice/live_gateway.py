@@ -262,7 +262,8 @@ class LiveVoiceGateway:
                                     "latency_ms": turn.latency_ms,
                                 }
                             )
-                        if sc.turn_complete:
+                        # An empty turn (no agent audio yet, e.g. around a tool call) does not end the exchange.
+                        if sc.turn_complete and turn.model_started:
                             await self._record_turn_metric(case_id, role, turn)
                             turn.next()
                     if not got_any:

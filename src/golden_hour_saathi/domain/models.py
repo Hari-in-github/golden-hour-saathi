@@ -37,8 +37,11 @@ class LanguageCode(StrEnum):
 
 
 class PatientInfo(BaseModel):
-    name: str = "Unknown Accident Victim"
+    name: str = "Unidentified patient"
+    # Treatment never waits for identity: a case may stay "unidentified" until police or family identify them.
+    identity_status: str = "unidentified"  # unidentified | identified
     age: int | None = None
+    age_is_estimate: bool = False
     gender: str | None = None
     injury_summary: str = ""
     crash_location: str = ""
@@ -73,10 +76,15 @@ class PoliceRecord(BaseModel):
     officer_phone: str | None = None
     edar_id: str | None = None
     edar_sent_at: datetime | None = None
-    confirmation_window_hours: int = 48
+    # 24 h normally; 48 h only when the hospital administrator classifies the case as life-threatening.
+    confirmation_window_hours: int = 24
     confirmed_at: datetime | None = None
+    # The officer's decision. "timed_out" is derived from the clock, never recorded by a person.
+    decision: str = "pending"  # pending | confirmed | info_requested | rejected
+    decision_reason: str | None = None
+    decided_at: datetime | None = None
     spoken_confirmation_transcript: str | None = None
-    escalated_to_collector: bool = False
+    escalated_to_collector: bool = False  # kept for stored cases: escalated to senior police / nodal officer
     escalated_at: datetime | None = None
 
 
@@ -90,6 +98,9 @@ class TreatmentLedger(BaseModel):
     no_deposit_notified_family: bool = False
     no_deposit_notified_billing: bool = False
     family_notice_language: LanguageCode | None = None
+    # Clinical severity is the hospital's decision (administrator), never the agent's.
+    life_threatening: bool | None = None
+    life_threatening_declared_by: str | None = None
     handed_off_to_doctor: bool = False
     doctor_name: str | None = None
     handover_plan: str | None = None
