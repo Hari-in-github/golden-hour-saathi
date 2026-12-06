@@ -84,4 +84,5 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question, district }),
     }),
+  resetDemoCases: () => requestJson<{ reset: number }>("/api/demo/reset-cases", { method: "POST" }),
 };

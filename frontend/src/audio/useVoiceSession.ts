@@ -28,6 +28,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   const [modeDetail, setModeDetail] = useState<string>("");
   const [micActive, setMicActive] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [level, setLevel] = useState(0);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptItem[]>([]);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
@@ -126,7 +127,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
           {
             id: `${Date.now()}-int`,
             speaker: "system",
-            text: "Barge-in detected: agent paused immediately.",
+            text: "You spoke over the agent: it stopped and is listening",
             timestamp: new Date().toLocaleTimeString(),
           },
         ]);
@@ -167,7 +168,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
           {
             id: `${Date.now()}-conf`,
             speaker: "system",
-            text: "Confirmed by human & executed with full audit log.",
+            text: "Confirmed by staff and done: recorded in the case log",
             timestamp: new Date().toLocaleTimeString(),
           },
         ]);
@@ -214,6 +215,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         processorRef.current = null;
         micStreamRef.current = null;
         setMicActive(false);
+        setLevel(0);
         if (wsRef.current?.readyState === WebSocket.OPEN && mode === "simulator") {
           wsRef.current.send(
             JSON.stringify({
@@ -233,6 +235,9 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         proc.onaudioprocess = (ev) => {
           if (wsRef.current?.readyState !== WebSocket.OPEN) return;
           const input = ev.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < input.length; i += 1) sum += input[i] * input[i];
+          setLevel(Math.min(1, Math.sqrt(sum / input.length) * 8));
           const int16 = new Int16Array(input.length);
           for (let i = 0; i < input.length; i += 1) {
             const s = Math.max(-1, Math.min(1, input[i]));
@@ -269,6 +274,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
     modeDetail,
     micActive,
     speaking,
+    level,
     lastLatencyMs,
     transcripts,
     pendingAction,

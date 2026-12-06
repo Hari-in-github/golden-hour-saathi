@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertCircle, BarChart3, MessageSquareCode, Sparkles } from "lucide-react";
 import { api } from "../api";
-import { languageName } from "../components/caseStatus";
+import { STAGE_LABEL, languageName } from "../components/caseStatus";
 import type { DashboardOverviewResponse, StaffCopilotResponse } from "../types";
 
 interface Props {
@@ -11,8 +11,8 @@ interface Props {
 
 const PRESET_QUESTIONS = [
   "Which cases in my district may time out today?",
-  "Which cases are near the ₹1.5L / Day-7 cap?",
-  "Show district funnel summary and rupees secured",
+  "Which cases are close to the ₹1.5 lakh or 7-day limit?",
+  "Give me a summary of the district today",
 ];
 
 const seconds = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);
@@ -37,11 +37,11 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
   };
 
   const stages = [
-    { label: "Crashes Reported", value: funnel?.crashes_reported ?? 0 },
-    { label: "In Hospital ≤ 60 min", value: funnel?.in_hospital_60m ?? 0 },
-    { label: "PM-RAHAT Registered", value: funnel?.case_registered ?? 0 },
-    { label: "Police Confirmed", value: funnel?.police_confirmed ?? 0 },
-    { label: "Claim Settled", value: funnel?.claim_settled ?? 0 },
+    { label: "Crashes reported", value: funnel?.crashes_reported ?? 0 },
+    { label: "In hospital within the golden hour", value: funnel?.in_hospital_60m ?? 0 },
+    { label: "Free treatment started (PM-RAHAT)", value: funnel?.case_registered ?? 0 },
+    { label: "Police confirmed", value: funnel?.police_confirmed ?? 0 },
+    { label: "Hospital paid", value: funnel?.claim_settled ?? 0 },
   ];
 
   return (
@@ -52,10 +52,10 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
           <div>
             <h2>
               <BarChart3 size={16} style={{ verticalAlign: "middle", marginRight: 6 }} />
-              Golden-Hour District Funnel — {funnel?.district ?? "Lucknow"}
+              {funnel?.district ?? "Lucknow"} district: from crash to recovery
             </h2>
             <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
-              Every case from crash to compensation · sample district data for the demo
+              Every case, stage by stage · sample district data for the demo
             </span>
           </div>
           <span className="pill green" title="Treatment cover in use across the district's cases (sample data)">
@@ -76,11 +76,12 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
           <div className="alert-banner">
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <AlertCircle size={16} />
-              Bottleneck Alert:{" "}
+              Needs attention:{" "}
               {funnel.station_bottlenecks
                 .map(
                   (b) =>
-                    `${b.station_name} (${b.cases_near_timeout} near timeout, ${b.cases_expired} expired)`
+                    `${b.station_name} has ${b.cases_near_timeout} ${b.cases_near_timeout === 1 ? "case" : "cases"} close to the police deadline` +
+                    (b.cases_expired ? ` and ${b.cases_expired} past it` : "")
                 )
                 .join(" · ")}
             </div>
@@ -94,9 +95,9 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
           <div className="card-title">
             <h3>
               <Sparkles size={15} style={{ verticalAlign: "middle", marginRight: 6, color: "var(--green)" }} />
-              District Staff Copilot (answers from live case data)
+              Ask about the district (answers from the live cases)
             </h3>
-            <span className="pill blue">Cited Guidelines</span>
+            <span className="pill blue">Cites the scheme rules</span>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
             {PRESET_QUESTIONS.map((q) => (
@@ -188,19 +189,19 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
       {/* Case Pipeline Table */}
       <div className="card">
         <div className="card-title">
-          <h3>Active District Cases</h3>
+          <h3>Cases in the district</h3>
           <span className="pill">{overview?.recent_cases.length ?? 0} cases</span>
         </div>
         <div style={{ overflowX: "auto" }}>
           <table className="table">
             <thead>
               <tr>
-                <th>Case ID</th>
+                <th>Case</th>
                 <th>Patient</th>
-                <th>TX ID</th>
+                <th>PM-RAHAT case</th>
                 <th>Station</th>
-                <th>Police Clock</th>
-                <th>Spend</th>
+                <th>Police deadline</th>
+                <th>Cover used</th>
                 <th>Stage</th>
                 <th></th>
               </tr>
@@ -215,14 +216,20 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
                   <td>{row.tx_id ?? "—"}</td>
                   <td>{row.station}</td>
                   <td>
-                    <span className={`pill ${row.police_clock.status_label === "completed" ? "green" : row.police_clock.status_label === "red" ? "red" : "amber"}`}>
-                      {row.police_clock.status_label === "completed"
-                        ? "Confirmed"
-                        : `${row.police_clock.remaining_hours}h left`}
-                    </span>
+                    {!row.tx_id ? (
+                      <span className="pill">Not started</span>
+                    ) : (
+                      <span className={`pill ${row.police_clock.status_label === "completed" ? "green" : row.police_clock.status_label === "red" ? "red" : "amber"}`}>
+                        {row.police_clock.status_label === "completed"
+                          ? "Confirmed"
+                          : row.police_clock.remaining_hours <= 0
+                            ? "Deadline passed"
+                            : `${row.police_clock.remaining_hours.toFixed(1)} h left`}
+                      </span>
+                    )}
                   </td>
                   <td>₹{row.spend_inr.toLocaleString("en-IN")}</td>
-                  <td>{row.stage.replaceAll("_", " ")}</td>
+                  <td>{STAGE_LABEL[row.stage] ?? row.stage.replaceAll("_", " ")}</td>
                   <td>
                     <button className="btn sm" onClick={() => onSelectCase(row.case_id)}>
                       Open

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Hospital, Mic, MicOff, PhoneCall, Plus, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Ambulance, Hospital, Mic, MicOff, Phone, Send, ShieldCheck } from "lucide-react";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { CallStrip } from "../components/CallStrip";
+import { useNow } from "../components/GoldenHourClock";
 import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
@@ -8,7 +10,6 @@ import type { AccidentCase, CaseDetailResponse, LanguageCode } from "../types";
 interface Props {
   caseDetail: CaseDetailResponse | null;
   onCaseUpdated: (updated: AccidentCase) => void;
-  onNewCrashCall: () => void;
 }
 
 const EXAMPLES: { label: string; lang: LanguageCode; text: string }[] = [
@@ -17,11 +18,19 @@ const EXAMPLES: { label: string; lang: LanguageCode; text: string }[] = [
   { label: "Tamil caller", lang: "ta", text: "நெடுஞ்சாலையில் விபத்து நடந்துள்ளது, இரத்தம் அதிகமாக வருகிறது!" },
 ];
 
-export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: Props) {
+function CallTimer() {
+  const start = useRef(Date.now());
+  const now = useNow(1000);
+  const s = Math.max(0, Math.floor((now - start.current) / 1000));
+  return <span className="call-timer">{`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>;
+}
+
+/** The roadside helpline as the caller has it: a phone call, the mic first, everything else after. */
+export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
   const caseId = caseDetail?.case.case_id ?? "CASE-TX-0098";
   const [textInput, setTextInput] = useState("");
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const { mode, modeDetail, micActive, lastLatencyMs, transcripts, sendText, toggleMic } = useVoiceSession(
+  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, transcripts, sendText, toggleMic } = useVoiceSession(
     "bystander",
     caseId,
     onCaseUpdated
@@ -41,77 +50,78 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
   };
 
   return (
-    <div className="workspace">
-      <div className="phone">
-        <div className="phone-top">
-          <div>
-            <div className="eyebrow">Roadside helpline call</div>
-            <strong>Bystander at the crash</strong>
+    <div className="workspace roadside">
+      <div className="phone device">
+        <div className="call-header">
+          <span className="call-avatar" aria-hidden="true">
+            <Phone size={16} />
+          </span>
+          <div className="call-who">
+            <strong>Golden Hour helpline</strong>
+            <span>
+              Roadside call · <CallTimer />
+            </span>
           </div>
           <VoiceModeBadge mode={mode} detail={modeDetail} />
         </div>
-        <p className="intro">
-          Anyone at the crash speaks in their own language. The agent connects 112, alerts a covered hospital, gives safe
-          first aid and explains the helper's legal protection. No app or English needed.
-        </p>
 
-        <button className={`mic-btn big ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
-          {micActive ? <MicOff size={24} /> : <Mic size={24} />}
-          {micActive ? "Listening… tap to stop" : "Tap to speak"}
-        </button>
-        <div className="center small muted">
-          {lastLatencyMs !== null ? `Last reply in ${(lastLatencyMs / 1000).toFixed(1)} s` : "Interrupt any time: the agent stops and listens"}
-        </div>
-
-        <div className="prompt-row">
-          {EXAMPLES.map((p) => (
-            <button key={p.label} className="chip" onClick={() => send(p.text, p.lang)} title={p.text}>
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="transcript-box phone-transcript" ref={transcriptRef}>
-          {transcripts.length === 0 && <div className="empty">The call transcript appears here.</div>}
-          {transcripts.map((item) =>
-            item.speaker === "system" ? (
-              <SystemLine key={item.id} item={item} />
-            ) : (
-              <div key={item.id} className={`bubble ${item.speaker}`}>
-                <div className="bubble-meta">
-                  {item.speaker === "user" ? "Caller" : "Agent"}
-                  {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
-                </div>
-                <div>{item.text}</div>
-              </div>
-            )
-          )}
-        </div>
-
-        <div className="input-row">
-          <input
-            className="input"
-            placeholder="Or type as the caller…"
-            value={textInput}
-            onChange={(e) => setTextInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send(textInput)}
-            aria-label="Type as the caller"
-          />
-          <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
-            <Send size={15} />
+        <div className="phone-body">
+          <button className={`mic-btn big ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
+            {micActive ? <MicOff size={24} /> : <Mic size={24} />}
+            {micActive ? "Listening… tap to stop" : "Tap to speak"}
           </button>
+          <div className="center small muted">Speak in any language. Interrupt any time: the agent stops and listens.</div>
+
+          <CallStrip mode={mode} micActive={micActive} speaking={speaking} level={level} transcripts={transcripts} latencyMs={lastLatencyMs} />
+
+          <div className={`transcript-box phone-transcript ${transcripts.length === 0 ? "is-empty" : ""}`} ref={transcriptRef}>
+            {transcripts.length === 0 && <div className="empty">Live captions of the call appear here.</div>}
+            {transcripts.map((item) =>
+              item.speaker === "system" ? (
+                <SystemLine key={item.id} item={item} />
+              ) : (
+                <div key={item.id} className={`bubble ${item.speaker}`}>
+                  <div className="bubble-meta">
+                    {item.speaker === "user" ? "Caller" : "Agent"}
+                    {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
+                  </div>
+                  <div>{item.text}</div>
+                </div>
+              )
+            )}
+          </div>
+
+          <div className="prompt-row">
+            <span className="prompt-label">Try a line:</span>
+            {EXAMPLES.map((p) => (
+              <button key={p.label} className="chip" onClick={() => send(p.text, p.lang)} title={p.text}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="input-row">
+            <input
+              className="input"
+              placeholder="Or type as the caller…"
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && send(textInput)}
+              aria-label="Type as the caller"
+            />
+            <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
+              <Send size={15} />
+            </button>
+          </div>
         </div>
-        <button className="link-btn" onClick={onNewCrashCall}>
-          <Plus size={14} /> Start a new crash case
-        </button>
       </div>
 
       <div className="panel-stack">
-        <div className="card">
+        <div className={`card help-card ${c?.emergency_112_connected ? "on-way" : ""}`}>
           <div className="section-head">
-            <PhoneCall size={15} /> 112 &amp; nearest covered hospital
+            <Ambulance size={16} /> {c?.emergency_112_connected ? "Help is on the way" : "Help: not called yet"}
             <span className={`pill ${c?.emergency_112_connected ? "green" : "amber"}`}>
-              {c?.emergency_112_connected ? "112 connected" : "Not yet"}
+              {c?.emergency_112_connected ? "112 connected" : "Waiting for the caller"}
             </span>
           </div>
           {hospital ? (
@@ -137,17 +147,14 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
                 </span>
               </div>
               <div className="kv-row">
-                <span className="kv-label">Pre-alert</span>
-                <span className="kv-value">{hospital.pre_alerted_at ? "Sent to the emergency desk" : "Not sent"}</span>
+                <span className="kv-label">Emergency desk</span>
+                <span className="kv-value">{hospital.pre_alerted_at ? "Warned before arrival" : "Not warned yet"}</span>
               </div>
             </>
           ) : (
-            <p className="hint">When the caller gives a location, the agent connects 112 and alerts the nearest covered hospital.</p>
+            <p className="hint">Once the caller says where they are, the agent connects 112 and warns the nearest covered hospital.</p>
           )}
-          <p className="hint">
-            Sample hospital list for the demo. 112 and doctors decide where the patient goes; scheme cover never overrides
-            that.
-          </p>
+          <p className="hint">Sample hospital list for the demo. 112 and doctors decide where the patient goes; scheme cover never overrides that.</p>
         </div>
 
         <div className="card">
@@ -167,8 +174,8 @@ export function BystanderScreen({ caseDetail, onCaseUpdated, onNewCrashCall }: P
             <AlertTriangle size={15} /> Safe guidance only
           </div>
           <p className="hint">
-            First aid comes only from an approved protocol, always alongside 112. The agent never diagnoses; doctors make
-            every clinical decision.
+            First aid comes only from an approved protocol, always alongside 112. The agent never diagnoses; doctors make every clinical
+            decision.
           </p>
         </div>
       </div>

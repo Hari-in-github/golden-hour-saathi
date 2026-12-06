@@ -79,8 +79,17 @@ export function App() {
     });
     setActiveCaseId(res.case.case_id);
     setCaseDetail(res);
+    setTab("bystander");
     refreshOverview();
   };
+
+  const handleResetDemo = async () => {
+    await api.resetDemoCases();
+    await refreshCase(activeCaseId);
+    refreshOverview();
+  };
+
+  const funnel = overview?.funnel;
 
   return (
     <div className="app-shell">
@@ -123,12 +132,27 @@ export function App() {
       </header>
 
       <main className="main-container">
-        {tab !== "dashboard" && <CaseJourney detail={caseDetail} active={tab} onSelect={(t) => setTab(t)} />}
+        {tab !== "dashboard" && funnel && (
+          <button className="impact-line" onClick={() => setTab("dashboard")} title="Open the district view">
+            <span>{funnel.district} today</span>
+            <span>
+              <strong>{funnel.crashes_reported}</strong> crashes
+            </span>
+            <span>
+              <strong>{funnel.in_hospital_60m}</strong> in hospital within the golden hour
+            </span>
+            <span>
+              <strong>₹{funnel.total_secured_inr.toLocaleString("en-IN")}</strong> free treatment in use
+            </span>
+          </button>
+        )}
+        {tab !== "dashboard" && (
+          <CaseJourney detail={caseDetail} active={tab} onSelect={(t) => setTab(t)} onNewCrash={handleCreateFreshDemoCase} />
+        )}
         {tab === "bystander" && (
           <BystanderScreen
             caseDetail={caseDetail}
             onCaseUpdated={handleCaseUpdatedFromWs}
-            onNewCrashCall={handleCreateFreshDemoCase}
           />
         )}
         {(tab === "desk" || tab === "police" || tab === "claim") && (
@@ -138,6 +162,7 @@ export function App() {
             caseDetail={caseDetail}
             onRefreshCase={refreshCase}
             onCaseUpdated={handleCaseUpdatedFromWs}
+            onResetDemo={handleResetDemo}
           />
         )}
         {tab === "dashboard" && (

@@ -2,12 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
+import { CallStrip } from "../components/CallStrip";
 import { CaseStatusPanel } from "../components/CaseStatusPanel";
+import { actionLabel, languageName } from "../components/caseStatus";
 import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
 type StaffRole = Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
+
+function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
+  const c = detail?.case;
+  if (role === "police_caller") {
+    const who = [c?.police.officer_name, c?.police.station_name].filter(Boolean).join(" · ");
+    return who ? `Call to ${who}` : "Call to the station officer";
+  }
+  if (role === "claim_family") {
+    return `Hospital billing, and the family in ${languageName(c?.treatment.family_notice_language ?? c?.patient.family_language)}`;
+  }
+  return "Emergency desk, hands-free";
+}
 
 const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; icon: React.ReactNode; prompts: { label: string; text: string }[] }> = {
   desk_copilot: {
@@ -57,18 +71,20 @@ export function DeskCopilotScreen({
   caseDetail,
   onRefreshCase,
   onCaseUpdated,
+  onResetDemo,
 }: {
   role: StaffRole;
   caseDetail: CaseDetailResponse | null;
   onRefreshCase: (caseId: string) => Promise<void>;
   onCaseUpdated?: (c: AccidentCase) => void;
+  onResetDemo?: () => void;
 }) {
   const caseId = caseDetail?.case.case_id ?? "CASE-TX-0098";
   const copy = ROLE_COPY[role];
   const [textInput, setTextInput] = useState("");
   const transcriptRef = useRef<HTMLDivElement>(null);
 
-  const { mode, modeDetail, micActive, lastLatencyMs, toggleMic, transcripts, pendingAction, sendText, confirmPending } =
+  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, toggleMic, transcripts, pendingAction, sendText, confirmPending } =
     useVoiceSession(role, caseId, onCaseUpdated);
 
   useEffect(() => {
@@ -106,12 +122,19 @@ export function DeskCopilotScreen({
             </div>
             <div className="agent-badges">
               <VoiceModeBadge mode={mode} detail={modeDetail} />
-              <span className={`pill ${lastLatencyMs !== null && lastLatencyMs < 2000 ? "green" : "amber"}`}>
-                {lastLatencyMs !== null ? `Reply in ${(lastLatencyMs / 1000).toFixed(1)} s` : "Reply time: speak to measure"}
-              </span>
             </div>
           </div>
           <p className="intro">{copy.intro}</p>
+
+          <CallStrip
+            mode={mode}
+            micActive={micActive}
+            speaking={speaking}
+            level={level}
+            transcripts={transcripts}
+            latencyMs={lastLatencyMs}
+            callee={calleeFor(role, caseDetail)}
+          />
 
           <button className={`mic-btn ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
             {micActive ? <MicOff size={20} /> : <Mic size={20} />}
@@ -119,6 +142,7 @@ export function DeskCopilotScreen({
           </button>
 
           <div className="prompt-row" aria-label="Example lines">
+            <span className="prompt-label">Try a line:</span>
             {copy.prompts.map((p) => (
               <button key={p.label} className="chip" onClick={() => send(p.text)} title={p.text}>
                 {p.label}
@@ -126,8 +150,8 @@ export function DeskCopilotScreen({
             ))}
           </div>
 
-          <div className="transcript-box" ref={transcriptRef}>
-            {transcripts.length === 0 && <div className="empty">Speak, or tap an example line above to send it as text.</div>}
+          <div className={`transcript-box ${transcripts.length === 0 ? "is-empty" : ""}`} ref={transcriptRef}>
+            {transcripts.length === 0 && <div className="empty">Live captions of the call appear here.</div>}
             {transcripts.map((item) =>
               item.speaker === "system" ? (
                 <SystemLine key={item.id} item={item} />
@@ -173,7 +197,7 @@ export function DeskCopilotScreen({
 
         <div className="card">
           <div className="section-head">
-            Action log <span className="pill">{log.length} steps</span>
+            Case log <span className="pill">{log.length} {log.length === 1 ? "step" : "steps"}</span>
           </div>
           <div className="audit-list">
             {log
@@ -183,10 +207,12 @@ export function DeskCopilotScreen({
                 <div key={evt.event_id} className="audit-item">
                   <div className="audit-top">
                     <span className="audit-time">{new Date(evt.timestamp).toLocaleTimeString()}</span>
-                    <strong>{evt.action.replaceAll("_", " ")}</strong>
-                    <span className={`pill ${evt.confirmed_by_human ? "green" : "amber"}`}>
-                      {evt.confirmed_by_human ? "done" : "read-back"}
-                    </span>
+                    <strong>{actionLabel(evt.action)}</strong>
+                    {evt.action.startsWith("readback_requested") ? (
+                      <span className="pill amber">Read back</span>
+                    ) : (
+                      <span className="pill green">{evt.confirmed_by_human ? "Confirmed" : "Done"}</span>
+                    )}
                   </div>
                   <div className="muted">{evt.detail}</div>
                 </div>
@@ -195,7 +221,7 @@ export function DeskCopilotScreen({
         </div>
       </div>
 
-      <CaseStatusPanel detail={caseDetail} onAdvanceClock={handleAdvanceClock} />
+      <CaseStatusPanel detail={caseDetail} role={role} onAdvanceClock={handleAdvanceClock} onResetDemo={onResetDemo} />
     </div>
   );
 }

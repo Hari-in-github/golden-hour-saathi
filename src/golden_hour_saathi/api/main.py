@@ -41,6 +41,7 @@ from golden_hour_saathi.domain.rules import (
 from golden_hour_saathi.domain.state_machine import compute_district_funnel
 from golden_hour_saathi.kb import get_retriever
 from golden_hour_saathi.storage import SQLiteCaseRepository
+from golden_hour_saathi.storage.seed import build_seed_cases
 from golden_hour_saathi.voice import LiveVoiceGateway, compute_telemetry_summary
 
 
@@ -229,6 +230,16 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
         await repo.save_case(case)
         await _notify_dashboard(case_id)
         return _build_case_detail(case)
+
+    @application.post("/api/demo/reset-cases")
+    async def reset_demo_cases() -> dict[str, int]:
+        """Put the sample cases back as seeded, with times counted from now. Cases created in the
+        app and live voice measurements are kept."""
+        seeds = build_seed_cases()
+        for c in seeds:
+            await repo.save_case(c)
+            await _notify_dashboard(c.case_id)
+        return {"reset": len(seeds)}
 
     @application.get("/api/dashboard/funnel", response_model=DashboardOverviewResponse)
     async def dashboard_funnel(district: str | None = None) -> DashboardOverviewResponse:

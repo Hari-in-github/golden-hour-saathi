@@ -65,6 +65,7 @@ def build_seed_cases() -> list[AccidentCase]:
             emergency_112_connected=True,
             patient=PatientInfo(
                 name="Ramesh Kumar",
+                identity_status="identified",
                 age=35,
                 gender="Male",
                 injury_summary="Bike crash on NH-44; leg laceration & suspected fracture, conscious on arrival",
@@ -83,7 +84,7 @@ def build_seed_cases() -> list[AccidentCase]:
                 officer_phone="+91-522-2614014",
                 edar_id="EDAR-LKO-2026-0098",
                 edar_sent_at=now - timedelta(minutes=48),
-                confirmation_window_hours=48,
+                confirmation_window_hours=24,
             ),
             treatment=TreatmentLedger(
                 pm_rahat_tx_id="TX-0098",
@@ -131,7 +132,8 @@ def build_seed_cases() -> list[AccidentCase]:
         ),
     ]
 
-    # Station 14 near-timeout bottleneck cases (43h-47h elapsed out of 48h)
+    # Station 14 near-timeout cases: declared life-threatening by the hospital, so a 48 h window (44-47 h elapsed)
+    s14_names = {1: "Suresh Yadav", 2: "Unidentified patient", 3: "Mohd. Imran", 4: "Pooja Verma"}
     for idx in range(1, 5):
         elapsed_h = 43 + idx  # 44, 45, 46, 47 hours ago
         cid = f"CASE-LKO-10{idx}"
@@ -145,7 +147,9 @@ def build_seed_cases() -> list[AccidentCase]:
                 caller_language=LanguageCode.HINDI,
                 emergency_112_connected=True,
                 patient=PatientInfo(
-                    name=f"Patient S14-{idx}",
+                    name=s14_names[idx],
+                    identity_status="unidentified" if idx == 2 else "identified",
+                    age_is_estimate=(idx == 2),
                     age=28 + idx * 4,
                     gender="Male" if idx % 2 else "Female",
                     injury_summary="Highway collision trauma; stabilized under PM-RAHAT",
@@ -168,6 +172,8 @@ def build_seed_cases() -> list[AccidentCase]:
                     pm_rahat_tx_id=f"TX-10{idx}",
                     registered_at=now - timedelta(hours=elapsed_h),
                     admitted_at=now - timedelta(hours=elapsed_h) + timedelta(minutes=28),
+                    life_threatening=True,
+                    life_threatening_declared_by="Hospital administrator, KGMU Trauma Centre",
                     spend_inr=42_000 + idx * 18_000,
                     no_deposit_notified_family=True,
                     no_deposit_notified_billing=True,
@@ -180,6 +186,7 @@ def build_seed_cases() -> list[AccidentCase]:
         )
 
     # Settled claims (complete funnel cases)
+    settled_names = {1: "Anil Kumar", 2: "Vijay Singh", 3: "Rakesh Pal"}
     for idx in range(1, 4):
         days_ago = idx + 3
         cid = f"CASE-LKO-20{idx}"
@@ -194,7 +201,8 @@ def build_seed_cases() -> list[AccidentCase]:
                 caller_language=LanguageCode.HINDI,
                 emergency_112_connected=True,
                 patient=PatientInfo(
-                    name=f"Settled Victim {idx}",
+                    name=settled_names[idx],
+                    identity_status="identified",
                     age=32 + idx * 3,
                     gender="Male",
                     injury_summary="Ortho fracture & head laceration; discharged",
@@ -210,7 +218,7 @@ def build_seed_cases() -> list[AccidentCase]:
                     officer_phone="+91-522-2614099",
                     edar_id=f"EDAR-LKO-2026-20{idx}",
                     edar_sent_at=now - timedelta(days=days_ago),
-                    confirmation_window_hours=48,
+                    confirmation_window_hours=24,
                     confirmed_at=now - timedelta(days=days_ago) + timedelta(hours=11),
                     spoken_confirmation_transcript="Haan, accident record verify ho gaya hai, confirm kar dijiye.",
                 ),
@@ -252,6 +260,7 @@ def build_seed_cases() -> list[AccidentCase]:
             emergency_112_connected=True,
             patient=PatientInfo(
                 name="Karthik Subramanian",
+                identity_status="identified",
                 age=41,
                 gender="Male",
                 injury_summary="Polytrauma ICU; Day 6 approaching cap",
@@ -308,7 +317,7 @@ def build_seed_cases() -> list[AccidentCase]:
             caller_language=LanguageCode.HINDI,
             emergency_112_connected=True,
             patient=PatientInfo(
-                name="Unknown Bystander Call",
+                name="Unidentified patient",
                 injury_summary="Highway bike skid; bleeding from arm",
                 crash_location="NH-44 Sitapur Road",
                 highway_or_road="NH-44",

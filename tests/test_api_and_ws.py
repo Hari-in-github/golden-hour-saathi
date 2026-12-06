@@ -172,3 +172,24 @@ def test_police_timeout_is_not_rejection(tmp_path: Path) -> None:
         client.post("/api/cases/CASE-T1/confirm", json={"action_id": pending["action_id"]})
         late = client.post("/api/cases/CASE-T1/advance-clock", json={"police_hours_elapsed": 25.0}).json()
         assert late["police_status"] == "timed_out"
+
+
+def test_sample_cases_follow_the_police_window_rule_and_reset(tmp_path: Path) -> None:
+    """48 h only where the hospital declared the case life-threatening; a reset restores sample cases, keeps new ones."""
+    from golden_hour_saathi.storage.seed import build_seed_cases
+
+    for case in build_seed_cases():
+        if case.police.edar_id:
+            expected = 48 if case.treatment.life_threatening else 24
+            assert case.police.confirmation_window_hours == expected, case.case_id
+        if case.treatment.life_threatening:
+            assert case.treatment.life_threatening_declared_by, case.case_id
+
+    app = create_app(db_path=tmp_path / "reset.db", seed=True)
+    with TestClient(app) as client:
+        new_id = client.post("/api/cases", json={"district": "Lucknow"}).json()["case"]["case_id"]
+        client.post("/api/cases/CASE-TX-0098/advance-clock", json={"police_hours_elapsed": 30})
+        assert client.get("/api/cases/CASE-TX-0098").json()["police_status"] == "timed_out"
+        assert client.post("/api/demo/reset-cases").json()["reset"] == len(build_seed_cases())
+        assert client.get("/api/cases/CASE-TX-0098").json()["police_status"] == "pending"
+        assert client.get(f"/api/cases/{new_id}").status_code == 200

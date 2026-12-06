@@ -386,7 +386,7 @@ button:focus-visible, a:focus-visible, .input:focus-visible, .select:focus-visib
 .audit-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .audit-item { font-size: 0.82rem; padding: 9px 11px; border-radius: 10px; background: var(--bg); }
 .audit-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
-.audit-top strong { font-weight: 600; text-transform: capitalize; }
+.audit-top strong { font-weight: 600; }
 .audit-top .pill { margin-left: auto; }
 .audit-time { font-size: 0.7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
@@ -449,3 +449,119 @@ button:focus-visible, a:focus-visible, .input:focus-visible, .select:focus-visib
 .sys-cites .citation-tag { margin: 2px 3px 0; }
 .sys-detail { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 0.68rem; color: var(--text-dim); background: var(--panel-alt); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
 @media (prefers-reduced-motion: reduce) { .switch-track, .switch-thumb { transition: none; } }
+
+/* ---------- golden hour, journey, district line ---------- */
+.btn.ghost-green { border-color: var(--green-line); color: var(--green); font-weight: 600; background: var(--panel); }
+.btn.ghost-green:hover { background: var(--green-soft); }
+.journey-head { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+.journey-meta { justify-content: flex-end; }
+.journey-foot { margin-top: 8px; font-size: 0.7rem; color: var(--muted); text-align: right; }
+
+.gh-clock { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 8px; border-radius: 14px; background: var(--panel-alt); border: 1px solid var(--border-soft); }
+.gh-clock svg { flex: none; }
+.gh-track { fill: none; stroke: var(--border); stroke-width: 4; }
+.gh-fill { fill: none; stroke: var(--green); stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset 0.9s linear, stroke 0.3s; }
+.gh-text { display: flex; flex-direction: column; line-height: 1.2; }
+.gh-label { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.gh-text strong { font-family: var(--font-head); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.gh-sub { font-size: 0.72rem; color: var(--muted); }
+.gh-clock.safe { background: var(--green-soft); border-color: var(--green-line); }
+.gh-clock.safe strong { color: var(--green); }
+.gh-clock.closing { background: var(--yellow-soft); border-color: var(--yellow-line); }
+.gh-clock.closing .gh-fill { stroke: var(--yellow); }
+.gh-clock.closing strong, .gh-clock.closing .gh-sub { color: var(--yellow-ink); }
+.gh-clock.late { background: var(--red-soft); border-color: #efc4c6; }
+.gh-clock.late .gh-fill { stroke: var(--red); }
+.gh-clock.late strong { color: var(--red); }
+
+.journey-step.just-done .journey-icon { animation: step-done 1.4s ease-out 1; }
+.journey-step.just-done { animation: step-glow 2.4s ease-out 1; }
+@keyframes step-done { 0% { transform: scale(0.6); } 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes step-glow { 0% { background: var(--green-soft); box-shadow: 0 0 0 3px var(--green-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+.impact-line {
+  display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; width: 100%;
+  margin: 0 0 10px; padding: 7px 14px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer;
+}
+.impact-line:hover { background: var(--panel-alt); }
+.impact-line span:first-child { font-weight: 600; color: var(--text-dim); }
+.impact-line strong { color: var(--green); font-variant-numeric: tabular-nums; }
+
+/* ---------- live call strip ---------- */
+.call-strip {
+  display: flex; align-items: center; gap: 12px; margin: 12px 0 0; padding: 10px 12px;
+  border-radius: 12px; background: var(--panel-alt); border: 1px solid var(--border-soft);
+}
+.call-dot { width: 10px; height: 10px; border-radius: 999px; background: #b9c8bf; flex: none; }
+.call-strip.ready .call-dot { background: var(--green); }
+.call-strip.listening { background: var(--red-soft); border-color: #efc4c6; }
+.call-strip.listening .call-dot { background: var(--red); animation: pulse 1.2s ease-in-out infinite; }
+.call-strip.speaking { background: var(--green-soft); border-color: var(--green-line); }
+.call-strip.speaking .call-dot { background: var(--green); }
+.call-strip.down { background: var(--red-soft); color: var(--red); }
+.call-strip.down .call-dot { background: var(--red); }
+.call-state { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.call-state strong { font-size: 0.86rem; }
+.call-callee { font-size: 0.74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-bars { display: flex; align-items: center; gap: 3px; height: 22px; margin-left: auto; }
+.call-bars span { width: 4px; height: 22px; border-radius: 3px; background: #c9d6ce; transform: scaleY(0.18); transition: transform 0.12s; }
+.call-strip.listening .call-bars span { background: var(--red); }
+.call-strip.speaking .call-bars span { background: var(--green); animation: talk 0.9s ease-in-out infinite; }
+.call-strip.speaking .call-bars span:nth-child(2) { animation-delay: 0.15s; }
+.call-strip.speaking .call-bars span:nth-child(3) { animation-delay: 0.3s; }
+.call-strip.speaking .call-bars span:nth-child(4) { animation-delay: 0.45s; }
+.call-strip.speaking .call-bars span:nth-child(5) { animation-delay: 0.6s; }
+@keyframes talk { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+.call-meta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.prompt-label { font-size: 0.76rem; color: var(--muted); align-self: center; margin-right: 2px; }
+.transcript-box.is-empty { height: auto; min-height: 96px; }
+.agent-card .call-strip + .mic-btn { margin-top: 12px; }
+
+/* ---------- roadside phone ---------- */
+.phone.device { padding: 0; overflow: hidden; border-radius: 28px; box-shadow: 0 1px 2px rgba(19, 38, 29, 0.06), 0 12px 32px rgba(19, 38, 29, 0.08); max-width: 460px; }
+.call-header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--green); color: #fff; }
+.call-header .pill { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.call-avatar { width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.18); flex: none; }
+.call-who { display: flex; flex-direction: column; line-height: 1.25; margin-right: auto; }
+.call-who strong { font-family: var(--font-head); font-size: 0.98rem; }
+.call-who span { font-size: 0.76rem; opacity: 0.85; }
+.call-timer { font-variant-numeric: tabular-nums; }
+.phone-body { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.phone-body .call-strip { margin-top: 2px; }
+.phone-body .prompt-row { margin: 2px 0 0; }
+.phone-body .input-row { margin-top: 2px; }
+.help-card.on-way { border-color: var(--green-line); }
+.help-card .section-head svg { color: var(--green); }
+
+@media (prefers-reduced-motion: reduce) {
+  .journey-step.just-done, .journey-step.just-done .journey-icon, .call-strip .call-bars span, .call-strip.listening .call-dot { animation: none; }
+  .gh-fill { transition: none; }
+}
+
+/* ---------- small screens: the conversation comes first ---------- */
+@media (max-width: 960px) {
+  .journey-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .journey-meta { grid-column: 1 / -1; justify-content: flex-start; }
+  .roadside .phone.device { max-width: none; }
+}
+@media (max-width: 640px) {
+  .topbar { gap: 8px; }
+  .brand span { display: none; }
+  .nav-tabs { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .nav-tabs::-webkit-scrollbar { display: none; }
+  .nav-tab { white-space: nowrap; flex: none; }
+  .switch { font-size: 0.74rem; }
+  .impact-line { display: none; }
+  .journey { position: relative; padding: 10px 12px; margin-bottom: 12px; }
+  .journey-head { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
+  .journey-id .eyebrow, .journey-patient, .journey-foot, .journey-meta .milestone { display: none; }
+  .journey-meta { position: absolute; right: 12px; top: 10px; grid-column: auto; }
+  .journey-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .journey-step { flex-direction: column; align-items: center; padding: 4px; gap: 2px; text-align: center; }
+  .journey-note { display: none; }
+  .journey-title { font-size: 0.64rem; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  .gh-clock { padding: 4px 10px 4px 6px; }
+  .phone.device { border-radius: 20px; }
+  .call-bars { display: none; }
+}
