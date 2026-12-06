@@ -199,10 +199,20 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
               { ...last, text: last.text + (msg.text as string), latencyMs: lat ?? last.latencyMs, sources: speaker === "agent" ? sources : last.sources },
             ];
           }
-          // The agent pausing for a tool mid-answer is still one reply: continue the bubble before the action lines.
+          // The rest of a reply the speaker cut off can arrive after their words: it goes back into its own bubble.
+          if (speaker === "agent" && turnId) {
+            for (let j = prev.length - 2; j >= Math.max(0, prev.length - 5); j -= 1) {
+              if (prev[j].speaker === "agent" && prev[j].turnId === turnId) {
+                const own = { ...prev[j], text: prev[j].text + (msg.text as string) };
+                return [...prev.slice(0, j), own, ...prev.slice(j + 1)];
+              }
+            }
+          }
+          // The agent pausing for a tool mid-answer is still one reply: continue the bubble before the action lines,
+          // but never across an interruption, where a new reply starts.
           if (speaker === "agent") {
             let i = prev.length - 1;
-            while (i >= 0 && prev[i].speaker === "system") i -= 1;
+            while (i >= 0 && prev[i].speaker === "system" && !prev[i].id.endsWith("-int")) i -= 1;
             if (i >= 0 && prev[i].speaker === "agent") {
               const merged = { ...prev[i], text: `${prev[i].text.trimEnd()} ${(msg.text as string).trimStart()}`, turnId, sources };
               return [...prev.slice(0, i), merged, ...prev.slice(i + 1)];

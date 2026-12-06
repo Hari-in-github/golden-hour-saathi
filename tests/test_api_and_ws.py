@@ -291,3 +291,30 @@ def test_only_a_submitted_claim_can_be_settled(tmp_path: Path) -> None:
     app = create_app(db_path=tmp_path / "settle.db", seed=True)
     with TestClient(app) as client:
         assert client.post("/api/cases/CASE-TX-0098/demo/settle-claim").status_code == 409
+
+
+def test_a_reply_after_an_interruption_is_a_new_bubble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from google.genai import types
+
+    from golden_hour_saathi.voice.live_gateway import LiveVoiceGateway
+
+    def said(text: str) -> types.LiveServerMessage:
+        return types.LiveServerMessage(
+            server_content=types.LiveServerContent(output_transcription=types.Transcription(text=text))
+        )
+
+    fake = _FakeLiveClient()
+    fake.sessions[0] = _FakeLiveSession(
+        [said("Read-back: say haan"), types.LiveServerMessage(server_content=types.LiveServerContent(interrupted=True)),
+         said("Recorded.")],
+        then_wait=True,
+    )
+    monkeypatch.setattr(LiveVoiceGateway, "_build_live_client", lambda self: fake)
+    app = create_app(db_path=tmp_path / "int.db", seed=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/voice/police_caller/CASE-I") as ws:
+        assert ws.receive_json()["type"] == "session_ready"
+        first = ws.receive_json()
+        assert ws.receive_json()["type"] == "interrupted"
+        second = ws.receive_json()
+        assert first["speaker"] == second["speaker"] == "agent"
+        assert first["turn_id"] != second["turn_id"]

@@ -288,7 +288,13 @@ class LiveVoiceGateway:
                     if sc is None:
                         continue
                     if sc.interrupted:
-                        turn.model_started = False
+                        # The cut-off reply is over: the next one is a new exchange with its own turn id, so the
+                        # page never joins the two.
+                        if turn.model_started:
+                            await self._record_turn_metric(case_id, role, turn)
+                            turn.next()
+                        else:
+                            turn.index += 1
                         await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
                         if going_away:
                             return
