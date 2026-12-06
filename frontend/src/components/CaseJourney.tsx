@@ -62,9 +62,9 @@ export function CaseJourney({
           )}
         </div>
       </div>
-      <ol className="journey-steps">
+      <ol className="journey-steps" aria-label="The case, stage by stage: choose a stage to open its screen">
         {steps.map((s, i) => (
-          <li key={s.id}>
+          <li key={s.id} className={i > 0 && steps[i - 1].state === "done" ? "seg-done" : ""}>
             <button
               key={`${s.id}-${fresh[s.id] ?? 0}`}
               className={`journey-step ${s.state} ${active === s.id ? "current" : ""} ${fresh[s.id] ? "just-done" : ""}`}
@@ -78,6 +78,7 @@ export function CaseJourney({
                 <span className="journey-title">{s.title}</span>
                 <span className="journey-note">{s.note}</span>
               </span>
+              <span className="journey-mark" aria-hidden="true" />
             </button>
           </li>
         ))}

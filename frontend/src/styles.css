@@ -616,3 +616,41 @@ b, strong { font-weight: 600; }
 .agent-head { flex-wrap: nowrap; }
 .agent-head > div:nth-child(2) { flex: 1; min-width: 0; }
 .agent-badges { flex: none; }
+
+/* ---------- the case stepper (also the case's navigation) ---------- */
+.journey-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.journey-steps li { display: flex; justify-content: center; }
+.journey-steps li:not(:last-child)::after { display: none; }
+.journey-steps li + li::before {
+  content: ""; position: absolute; top: 22px;
+  left: calc(-50% + 20px); right: calc(50% + 20px);
+  border-top: 2px dashed #c9d6ce;
+}
+.journey-steps li.seg-done::before { border-top: 2px solid var(--green); }
+.journey-step {
+  width: 100%; flex-direction: column; align-items: center; text-align: center;
+  gap: 6px; padding: 8px 6px 6px; border: 0; border-radius: 12px; background: transparent;
+}
+.journey-step:hover { background: transparent; }
+.journey-step:hover .journey-title { color: var(--green); }
+.journey-step.current { background: transparent; border-color: transparent; }
+.journey-icon { position: relative; z-index: 1; background: var(--panel); }
+.journey-text { align-items: center; gap: 1px; }
+.journey-title { font-size: var(--fs-body); }
+.journey-step.current .journey-title { color: var(--green); }
+.journey-note { white-space: normal; overflow: visible; text-overflow: clip; max-width: 24ch; }
+.journey-mark { width: 32px; height: 3px; border-radius: 2px; background: transparent; margin-top: 2px; }
+.journey-step.current .journey-mark { background: var(--green); }
+.journey-step.just-done { animation: none; }
+@media (max-width: 960px) {
+  .journey-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 0; }
+}
+@media (max-width: 520px) {
+  .journey-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .journey-step { padding: 8px 2px 4px; gap: 4px; }
+  .journey-steps li + li::before { left: calc(-50% + 18px); right: calc(50% + 18px); }
+  .journey-title { font-size: var(--fs-label); }
+  .journey-note { display: none; }
+}

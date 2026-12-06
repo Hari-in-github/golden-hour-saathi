@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Headset, LayoutDashboard, PhoneOutgoing, Stethoscope, Wallet } from "lucide-react";
+import { LayoutDashboard, Route } from "lucide-react";
 import { api } from "./api";
 import { CaseJourney } from "./components/CaseJourney";
 import { Logo } from "./components/Logo";
@@ -9,10 +9,17 @@ import { DashboardScreen } from "./screens/DashboardScreen";
 import { DeskCopilotScreen } from "./screens/DeskCopilotScreen";
 import type { AccidentCase, CaseDetailResponse, DashboardOverviewResponse } from "./types";
 
-type TabId = "bystander" | "desk" | "police" | "claim" | "dashboard";
+type CaseTab = "bystander" | "desk" | "police" | "claim";
+type TabId = CaseTab | "dashboard";
 
 export function App() {
-  const [tab, setTab] = useState<TabId>("bystander");
+  const [tab, setTabState] = useState<TabId>("bystander");
+  // The case screen last open, so "This case" returns to it.
+  const [lastCaseTab, setLastCaseTab] = useState<CaseTab>("bystander");
+  const setTab = useCallback((t: TabId) => {
+    setTabState(t);
+    if (t !== "dashboard") setLastCaseTab(t);
+  }, []);
   const [activeCaseId, setActiveCaseId] = useState("CASE-TX-0098");
   const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
   const [overview, setOverview] = useState<DashboardOverviewResponse | null>(null);
@@ -104,20 +111,13 @@ export function App() {
           </div>
         </div>
 
-        <nav className="nav-tabs" aria-label="Screens">
-          {(
-            [
-              ["bystander", <Headset size={15} key="i" />, "Roadside call"],
-              ["desk", <Stethoscope size={15} key="i" />, "Hospital desk"],
-              ["police", <PhoneOutgoing size={15} key="i" />, "Police call"],
-              ["claim", <Wallet size={15} key="i" />, "Claim & family"],
-              ["dashboard", <LayoutDashboard size={15} key="i" />, "District view"],
-            ] as [TabId, React.ReactNode, string][]
-          ).map(([id, icon, label]) => (
-            <button key={id} className={`nav-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
-              {icon} {label}
-            </button>
-          ))}
+        <nav className="nav-tabs" aria-label="Views">
+          <button className={`nav-tab ${tab !== "dashboard" ? "active" : ""}`} onClick={() => setTab(lastCaseTab)}>
+            <Route size={15} /> This case
+          </button>
+          <button className={`nav-tab ${tab === "dashboard" ? "active" : ""}`} onClick={() => setTab("dashboard")}>
+            <LayoutDashboard size={15} /> District view
+          </button>
         </nav>
 
         <div className="topbar-meta">

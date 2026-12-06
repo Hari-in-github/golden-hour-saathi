@@ -38,19 +38,19 @@ export function journeySteps(detail: CaseDetailResponse | null) {
   return [
     {
       id: "bystander" as const,
-      title: "Roadside rescue",
+      title: "Roadside call",
       state: rescue,
-      note: c?.emergency_112_connected ? `112 + ${c.hospital?.name ?? "hospital"} alerted` : "Waiting for a call",
+      note: c?.emergency_112_connected ? "112 and hospital alerted" : "Waiting for a call",
     },
     {
       id: "desk" as const,
       title: "Hospital desk",
       state: hospital,
-      note: c?.treatment.pm_rahat_tx_id ? `PM-RAHAT ${c.treatment.pm_rahat_tx_id}` : "Case not opened",
+      note: c?.treatment.pm_rahat_tx_id ? `Case ${c.treatment.pm_rahat_tx_id} open` : "Case not opened",
     },
     {
       id: "police" as const,
-      title: "Police verification",
+      title: "Police call",
       state: policeState,
       note:
         police === "pending" || police === "info_requested"
