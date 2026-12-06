@@ -31,3 +31,7 @@ eval/recordings/
 frontend/node_modules/
 frontend/dist/
 *.tsbuildinfo
+
+# Hackathon submission material stays local
+Golden_Hour_Saathi_Form_Answers.txt
+Golden_Hour_Saathi_Idea_Submission.*

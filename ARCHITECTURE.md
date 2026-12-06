@@ -10,8 +10,6 @@ golden-hour-saathi/
 ├── Dockerfile                           # Multi-stage Cloud Run build (Node 24 PWA + Python 3.13 uvicorn)
 ├── README.md                            # Quickstart & Cloud Run deploy notes
 ├── ARCHITECTURE.md                      # This guide
-├── Golden_Hour_Saathi_Form_Answers.txt  # Hackathon submission answers
-├── Golden_Hour_Saathi_Idea_Submission.pdf
 │
 ├── src/
 │   ├── with_google_gemini/              # Original starter package stub

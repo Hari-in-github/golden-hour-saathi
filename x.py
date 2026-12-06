@@ -1,9 +1,11 @@
+import os
+
 from google import genai
 from google.genai import types
 
 client = genai.Client(
     vertexai=True,
-    project="gen-lang-client-0749070309",
+    project=os.environ.get("GOOGLE_CLOUD_PROJECT"),
     location="global",
     http_options=types.HttpOptions(api_version="v1"),
 )

@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # Auth & Gemini / Vertex AI settings
     ai_mode: Literal["auto", "vertex", "gemini_api", "mock"] = "auto"
-    google_cloud_project: str = Field(default="gen-lang-client-0749070309")
+    google_cloud_project: str | None = Field(default=None)  # GOOGLE_CLOUD_PROJECT; else taken from the credentials
     google_cloud_location: str = Field(default="us-central1")
     google_application_credentials: str | None = Field(default=None)
     gemini_api_key: str | None = Field(default=None)
@@ -63,7 +63,8 @@ class Settings(BaseSettings):
             os.environ.setdefault("GOOGLE_APPLICATION_CREDENTIALS", str(self.google_application_credentials))
         if self.resolved_ai_mode() == "vertex":
             os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
-            os.environ.setdefault("GOOGLE_CLOUD_PROJECT", self.google_cloud_project)
+            if self.google_cloud_project:
+                os.environ.setdefault("GOOGLE_CLOUD_PROJECT", self.google_cloud_project)
             os.environ.setdefault("GOOGLE_CLOUD_LOCATION", self.google_cloud_location)
 
 

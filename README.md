@@ -140,7 +140,7 @@ uv run python -m golden_hour_saathi.cli        # http://127.0.0.1:8080
 
 - A service-account key kept **outside the repository** works too: `$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\keys\cred.json"`.
   Never commit keys; `cred.json` and `.env*` are ignored.
-- Settings (environment variables or `.env`): `LIVE_MODEL`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`,
+- Settings (environment variables or `.env`): `GOOGLE_CLOUD_PROJECT` (your project; otherwise taken from the credentials), `LIVE_MODEL`, `GOOGLE_CLOUD_LOCATION`,
   `END_OF_SPEECH_SILENCE_MS` (default 500), `ALLOW_SIMULATOR` (default false), `PORT`.
 - Without credentials the voice screens show **"Gemini unavailable"**. For offline rehearsal only,
   `$env:ALLOW_SIMULATOR = "true"` turns on a scripted simulator, labelled **"SIMULATOR · not Gemini"**.
@@ -168,23 +168,20 @@ agents' replies as WAV files in `eval/recordings/`. Set `$env:E2E_BASE` to the d
 <summary><b>Deploy to Cloud Run</b></summary>
 
 ```powershell
-gcloud run deploy golden-hour-saathi --source . --project gen-lang-client-0749070309 --region us-central1 `
-  --service-account golden-hour-saathi@gen-lang-client-0749070309.iam.gserviceaccount.com `
+$PROJECT = "<your-project-id>"
+gcloud run deploy golden-hour-saathi --source . --project $PROJECT --region us-central1 `
+  --service-account "golden-hour-saathi@$PROJECT.iam.gserviceaccount.com" `
   --allow-unauthenticated --max-instances 1 --timeout 3600 --session-affinity --memory 1Gi `
-  --set-env-vars ENV=cloud,GOOGLE_CLOUD_PROJECT=gen-lang-client-0749070309,GOOGLE_CLOUD_LOCATION=us-central1
+  --set-env-vars "ENV=cloud,GOOGLE_CLOUD_PROJECT=$PROJECT,GOOGLE_CLOUD_LOCATION=us-central1"
 ```
 
+- Create the `golden-hour-saathi` service account first and give it only the **Vertex AI User** role.
 - `.gcloudignore` and `.dockerignore` keep keys, `.env` and local data out of the build.
 - At most one instance bounds the cost of a public link and keeps every visitor on the same cases. The one-hour
   timeout and session affinity keep a voice call on one connection.
 - Cases live in SQLite inside the container, so they reset when the instance restarts.
-- Later deploys need only `gcloud run deploy golden-hour-saathi --source . --project gen-lang-client-0749070309 --region us-central1`.
+- Later deploys need only `gcloud run deploy golden-hour-saathi --source . --project $PROJECT --region us-central1`.
 
 </details>
-
-## Hackathon materials
-
-- [Idea deck (PDF)](Golden_Hour_Saathi_Idea_Submission.pdf)
-- [Submitted form answers](Golden_Hour_Saathi_Form_Answers.txt)
 
 <div align="center"><sub>Golden Hour Saathi · <i>saathi</i> means companion</sub></div>

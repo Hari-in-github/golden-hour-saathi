@@ -30,7 +30,7 @@ from google import genai
 from google.genai import types
 
 BASE = os.environ.get("E2E_BASE", "http://127.0.0.1:8080")
-PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "gen-lang-client-0749070309")
+PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT")  # else taken from the credentials
 LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
 LIVE_MODEL = os.environ.get("LIVE_MODEL", "gemini-3.8-live")
 OUT = Path(__file__).parent / "recordings"
