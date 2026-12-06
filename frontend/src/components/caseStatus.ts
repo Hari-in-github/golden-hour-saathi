@@ -5,9 +5,10 @@ export type StepState = "done" | "active" | "waiting" | "problem";
 export const POLICE_STATUS_LABEL: Record<PoliceStatus, { text: string; tone: "green" | "amber" | "red" | "blue" }> = {
   not_requested: { text: "Not requested yet", tone: "blue" },
   pending: { text: "Awaiting officer", tone: "amber" },
-  info_requested: { text: "Officer asked for more information", tone: "amber" },
-  confirmed: { text: "Accident confirmed by officer", tone: "green" },
-  rejected: { text: "Rejected by officer: financial review", tone: "red" },
+  info_requested: { text: "Awaiting officer", tone: "amber" },
+  transferred: { text: "Sent to another district's police", tone: "blue" },
+  confirmed: { text: "Accepted by the officer", tone: "green" },
+  rejected: { text: "Rejected by the officer", tone: "red" },
   timed_out: { text: "Timed out: no police response", tone: "red" },
 };
 
@@ -50,18 +51,27 @@ export function journeySteps(detail: CaseDetailResponse | null) {
     },
     {
       id: "police" as const,
-      title: "Police call",
+      title: "Police (eDAR)",
       state: policeState,
       note:
         police === "pending" || police === "info_requested"
           ? `${POLICE_STATUS_LABEL[police].text} · ${Math.round(detail?.police_clock.remaining_hours ?? 0)} h left`
-          : POLICE_STATUS_LABEL[police].text,
+          : police === "transferred" && c?.police.transferred_to
+            ? `Sent to ${c.police.transferred_to} police`
+            : POLICE_STATUS_LABEL[police].text,
     },
     {
       id: "claim" as const,
       title: "Claim & family",
       state: claimState,
-      note: c?.claim.status === "settled" ? "Hospital paid" : c?.claim.status && c.claim.status !== "not_started" ? `Claim ${c.claim.status}` : "After discharge",
+      note:
+        c?.claim.status === "settled"
+          ? "Hospital paid"
+          : c?.claim.status === "submitted"
+            ? "Claim with the State Health Agency"
+            : c?.claim.status && c.claim.status !== "not_started"
+              ? `Claim ${c.claim.status}`
+              : "After discharge",
     },
   ];
 }
@@ -72,23 +82,28 @@ export const languageName = (code: string | null | undefined) => (code ? LANGUAG
 const ACTION_LABEL: Record<string, string> = {
   first_aid_and_hospital_alert: "First aid given, 112 and hospital alerted",
   connect_112_and_alert_hospital: "112 connected, hospital alerted",
-  readback_requested_open_pm_rahat: "Read back the case before opening it",
-  open_pm_rahat_and_edar: "PM-RAHAT case opened, police request sent, family told",
+  readback_requested_call_112: "Read back what 112 will be told",
+  joint_call_112: "Joint call with 112, hospital alerted",
+  readback_requested_open_pm_rahat: "Read back the registration",
+  open_pm_rahat_and_edar: "Registered on TMS 2.0; TMS sent the police request; family told",
   hospital_admission_recorded: "Admission recorded",
   handoff_to_doctor: "Handed to the doctor",
   readback_requested_police_confirm: "Read back the officer's decision",
   readback_requested_police_decision: "Read back the officer's decision",
-  police_confirmation_recorded: "Officer's decision recorded",
+  police_confirmation_recorded: "Officer accepted it in eDAR",
+  police_rejected: "Officer rejected it in eDAR",
+  police_transferred: "Officer sent it to another district",
   escalate_police_verification: "Escalated to the senior police officer",
   readback_requested_submit_claim: "Read back the claim before submitting",
-  submit_sha_claim: "Claim submitted to the State Health Agency",
-  file_good_samaritan_reward: "Helper's reward filed",
+  submit_sha_claim: "Claim submitted on TMS 2.0",
+  claim_settled_by_sha: "State Health Agency settled the claim",
+  file_good_samaritan_reward: "Helper's details sent to police for the award",
 };
 
 const AGENT_NAME: Record<string, string> = {
   bystander: "roadside",
   desk_copilot: "hospital desk",
-  police_caller: "police call",
+  police_caller: "officer's eDAR assistant",
   claim_family: "claim & family",
 };
 

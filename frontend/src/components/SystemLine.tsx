@@ -8,6 +8,7 @@ export function SystemLine({ item }: { item: TranscriptItem }) {
   return (
     <div className="sys-line">
       <span>{item.text}</span>
+      {item.system && <span className="sim-tag" title="This government system is simulated in the demo">Simulated · {item.system}</span>}
       {show && item.citations && item.citations.length > 0 && (
         <span className="sys-cites">
           {item.citations.map((c) => (

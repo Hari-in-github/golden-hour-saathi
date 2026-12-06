@@ -90,6 +90,16 @@ function TreatmentCard({ detail }: { detail: Detail }) {
   );
 }
 
+/** The alerts eDAR sends by itself (PM-RAHAT guidelines), from the clock alone; nobody escalates by hand. */
+function edarAlerts(detail: Detail): string[] {
+  if (detail.police_status !== "pending" && detail.police_status !== "info_requested") return [];
+  const clock = detail.police_clock;
+  const alerts = ["District Collector told when the request arrived"];
+  if (clock.elapsed_hours >= 24) alerts.push("senior police officer alerted after 24 h");
+  if (clock.remaining_hours <= 3) alerts.push("Collector alerted again: 3 h or less left");
+  return alerts;
+}
+
 function PoliceCard({ detail, compact }: { detail: Detail; compact?: boolean }) {
   const c = detail.case;
   const police = POLICE_STATUS_LABEL[detail.police_status];
@@ -97,12 +107,15 @@ function PoliceCard({ detail, compact }: { detail: Detail; compact?: boolean }) 
   return (
     <div className="card">
       <div className="section-head">
-        <ShieldCheck size={15} /> Police verification
+        <ShieldCheck size={15} /> Police decision
         <span className="tag">eDAR simulated</span>
       </div>
       <Row label="Status">
         <span className={`pill ${police.tone}`}>{police.text}</span>
       </Row>
+      {detail.police_status === "transferred" && c.police.transferred_to && (
+        <Row label="Sent to">{c.police.transferred_to} district police</Row>
+      )}
       {(detail.police_status === "pending" || detail.police_status === "info_requested") && (
         <Row label="Time left">
           <span className={`pill ${clock.is_near_timeout ? "red" : "amber"}`}>
@@ -112,10 +125,15 @@ function PoliceCard({ detail, compact }: { detail: Detail; compact?: boolean }) 
       )}
       {!compact && (
         <>
-          <Row label="Station">
-            {c.police.station_name}
-            {c.police.officer_name ? ` · ${c.police.officer_name}` : ""}
+          <Row label="Officer">
+            {c.police.officer_name ?? c.police.assigned_officer ?? "—"}
+            <span className="muted"> · {c.police.station_name}</span>
           </Row>
+          {edarAlerts(detail).length > 0 && (
+            <Row label="eDAR alerts">
+              <span className="small">{edarAlerts(detail).join("; ")}</span>
+            </Row>
+          )}
           {c.police.edar_id && (
             <Row label="Window">
               {c.police.confirmation_window_hours} h{" "}
@@ -129,9 +147,14 @@ function PoliceCard({ detail, compact }: { detail: Detail; compact?: boolean }) 
         <p className="hint warn-text">Cover stops, but treatment already given in the window stays reimbursable. A timeout is not a rejection.</p>
       )}
       {detail.police_status === "rejected" && (
-        <p className="hint warn-text">Sent to authorised financial review. The patient is never billed automatically.</p>
+        <p className="hint warn-text">Cover stops; the hospital is paid for stabilisation given before the decision. The patient is never billed automatically.</p>
       )}
-      {!compact && <p className="hint">The officer decides. The agent only explains the case and records the decision after a read-back.</p>}
+      {!compact && (
+        <p className="hint">
+          The officer decides in eDAR: accept, reject with a reason, or send it to another district (within 3 h). The assistant reads each
+          decision back and records nothing without the officer&rsquo;s &ldquo;haan&rdquo;.
+        </p>
+      )}
     </div>
   );
 }
@@ -142,7 +165,7 @@ function OfficerBrief({ detail }: { detail: Detail }) {
   return (
     <div className="card brief-card">
       <div className="section-head">
-        <PhoneCall size={15} /> What the officer hears
+        <PhoneCall size={15} /> The request in eDAR
       </div>
       <Row label="Crash">{ist(c.crash_time)}</Row>
       <Row label="Place">{c.patient.crash_location || "—"}</Row>
@@ -150,7 +173,7 @@ function OfficerBrief({ detail }: { detail: Detail }) {
       <Row label="Injury">{c.patient.injury_summary || "—"}</Row>
       <Row label="Hospital">{c.hospital?.name ?? "—"}</Row>
       <Row label="Request">{c.police.edar_id ?? <span className="muted">Not sent yet</span>}</Row>
-      <p className="hint">The officer can confirm, ask for more information, or reject. Each is read back before it is recorded.</p>
+      <p className="hint">Sent by TMS 2.0 when the hospital registered the patient. The assistant answers the officer&rsquo;s questions from this; photos and documents the hospital uploads appear in eDAR.</p>
     </div>
   );
 }
@@ -162,11 +185,17 @@ function ClaimCard({ detail }: { detail: Detail }) {
     <div className="card">
       <div className="section-head">
         <FileCheck2 size={15} /> Hospital claim
-        <span className="tag">SHA simulated</span>
+        <span className="tag">TMS 2.0 · State Health Agency simulated</span>
       </div>
       <Row label="Status">
-        <span className={`pill ${c.claim.status === "settled" ? "green" : claim.eligible ? "blue" : "amber"}`}>
-          {c.claim.status === "settled" ? `Paid ${inr(c.claim.approved_inr)}` : claim.eligible ? "Ready to submit" : "Not ready"}
+        <span className={`pill ${c.claim.status === "settled" ? "green" : c.claim.status === "submitted" ? "blue" : claim.eligible ? "blue" : "amber"}`}>
+          {c.claim.status === "settled"
+            ? `Paid ${inr(c.claim.approved_inr)}`
+            : c.claim.status === "submitted"
+              ? "Submitted on TMS: State Health Agency reviewing"
+              : claim.eligible
+                ? "Ready to submit"
+                : "Not ready"}
         </span>
       </Row>
       {!claim.eligible && claim.missing_requirements.length > 0 && (
@@ -223,7 +252,17 @@ function CompensationCard({ detail }: { detail: Detail }) {
   );
 }
 
-function DemoControls({ detail, onAdvanceClock, onResetDemo }: { detail: Detail; onAdvanceClock: (p: ClockPayload) => void; onResetDemo?: () => void }) {
+function DemoControls({
+  detail,
+  onAdvanceClock,
+  onResetDemo,
+  onSettleClaim,
+}: {
+  detail: Detail;
+  onAdvanceClock: (p: ClockPayload) => void;
+  onResetDemo?: () => void;
+  onSettleClaim?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const w = detail.case.police.confirmation_window_hours;
   return (
@@ -242,6 +281,11 @@ function DemoControls({ detail, onAdvanceClock, onResetDemo }: { detail: Detail;
           <button className="btn sm" onClick={() => onAdvanceClock({ treatment_days_elapsed: 5.5, add_spend_inr: 115000 })}>
             Day 6, ₹1.15 lakh spent
           </button>
+          {onSettleClaim && detail.case.claim.status === "submitted" && (
+            <button className="btn sm" onClick={onSettleClaim} title="The State Health Agency's own decision; no agent settles a claim.">
+              State Health Agency settles the claim
+            </button>
+          )}
           {onResetDemo && (
             <button className="btn sm" onClick={onResetDemo} title="Sample cases back as seeded, times from now. Your new cases are kept.">
               Reset sample cases
@@ -260,11 +304,13 @@ export function CaseStatusPanel({
   role,
   onAdvanceClock,
   onResetDemo,
+  onSettleClaim,
 }: {
   detail: CaseDetailResponse | null;
   role: Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
   onAdvanceClock?: (p: ClockPayload) => void;
   onResetDemo?: () => void;
+  onSettleClaim?: () => void;
 }) {
   if (!detail) return <div className="card muted-card">Loading case…</div>;
   return (
@@ -289,7 +335,9 @@ export function CaseStatusPanel({
           <CompensationCard detail={detail} />
         </>
       )}
-      {onAdvanceClock && <DemoControls detail={detail} onAdvanceClock={onAdvanceClock} onResetDemo={onResetDemo} />}
+      {onAdvanceClock && (
+        <DemoControls detail={detail} onAdvanceClock={onAdvanceClock} onResetDemo={onResetDemo} onSettleClaim={onSettleClaim} />
+      )}
     </div>
   );
 }

@@ -15,7 +15,7 @@ async def test_desk_voice_tools_open_case_only_after_confirmation(tmp_path: Path
     await repo.init()
     tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.DESK_COPILOT, "CASE-V1")}
 
-    first = await tools["open_pm_rahat_case_and_send_edar"](patient_name="Arjun", age=29, family_language="ta")
+    first = await tools["register_patient_on_tms"](patient_name="Arjun", age=29, family_language="ta")
     assert first["status"] == "awaiting_confirmation"
     case = await repo.get_case("CASE-V1")
     assert case is not None and case.treatment.pm_rahat_tx_id is None  # nothing happened yet
@@ -50,10 +50,10 @@ async def test_unidentified_patient_and_declared_severity(tmp_path: Path) -> Non
     await repo.init()
     tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.DESK_COPILOT, "CASE-U1")}
 
-    refused = await tools["open_pm_rahat_case_and_send_edar"](life_threatening=True)
+    refused = await tools["register_patient_on_tms"](life_threatening=True)
     assert refused["status"] == "needs_information"  # the agent may not declare severity itself
 
-    await tools["open_pm_rahat_case_and_send_edar"](
+    await tools["register_patient_on_tms"](
         age=30, age_is_estimate=True, gender="male",
         life_threatening=True, life_threatening_declared_by="Dr. Rao (hospital administrator)",
     )
@@ -70,18 +70,69 @@ async def test_police_rejection_is_recorded_not_confirmed(tmp_path: Path) -> Non
     await repo.init()
     toolkit = CaseToolkit(repo)
     desk = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, "CASE-P1")}
-    await desk["open_pm_rahat_case_and_send_edar"](patient_name="Ravi")
+    await desk["register_patient_on_tms"](patient_name="Ravi")
     await desk["confirm_pending_action"]()
     police = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.POLICE_CALLER, "CASE-P1")}
 
-    first = await police["record_police_decision"](officer_name="SI Rao", decision="rejected", reason="fall at home")
+    assert (await police["record_police_decision"](decision="reject"))["status"] == "needs_information"
+    first = await police["record_police_decision"](decision="reject", reason="fall at home")
     assert first["status"] == "awaiting_confirmation"
+    assert "SI Vikram Singh" in first["readback_text"]  # the officer signed in to eDAR, never a guessed name
     await police["confirm_pending_action"]()
     case = await repo.get_case("CASE-P1")
     assert case is not None
     assert case.police.decision == "rejected" and case.police.confirmed_at is None
-    status = await police["check_police_clock"]()
+    status = await police["get_edar_request"]()
     assert status["police_status"] == "rejected"
+
+
+async def test_officer_can_accept_or_send_to_another_district(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    repo = SQLiteCaseRepository(tmp_path / "d.db")
+    await repo.init()
+    toolkit = CaseToolkit(repo)
+    for cid in ("CASE-A1", "CASE-T1"):
+        desk = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, cid)}
+        await desk["register_patient_on_tms"](patient_name="Ravi")
+        await desk["confirm_pending_action"]()
+
+    accept = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.POLICE_CALLER, "CASE-A1")}
+    await accept["record_police_decision"](decision="accept")
+    await accept["confirm_pending_action"]()
+    case = await repo.get_case("CASE-A1")
+    assert case is not None and case.police.decision == "confirmed" and case.police.officer_name == "SI Vikram Singh"
+
+    move = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.POLICE_CALLER, "CASE-T1")}
+    await move["record_police_decision"](decision="transfer", to_district="Barabanki")
+    await move["confirm_pending_action"]()
+    case = await repo.get_case("CASE-T1")
+    assert case is not None and case.police.decision == "transferred" and case.police.transferred_to == "Barabanki"
+
+    # A case is sent on only within 3 h of the request.
+    late = await repo.get_case("CASE-A1")
+    assert late is not None and late.police.edar_sent_at is not None
+    late.police.decision, late.police.confirmed_at = "pending", None
+    late.police.edar_sent_at -= timedelta(hours=4)
+    await repo.save_case(late)
+    refused = await accept["record_police_decision"](decision="transfer", to_district="Barabanki")
+    assert refused["status"] == "not_allowed"
+
+
+async def test_112_is_called_only_after_the_callers_haan(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "b.db")
+    await repo.init()
+    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.BYSTANDER, "CASE-B1")}
+
+    first = await tools["call_112_with_caller"](location_query="NH-44 Km 18", what_happened="bike crash, bleeding")
+    assert first["status"] == "awaiting_confirmation" and "112" in first["readback_text"]
+    case = await repo.get_case("CASE-B1")
+    assert case is not None and not case.emergency_112_connected and case.hospital is None
+
+    done = await tools["confirm_pending_action"]()
+    assert done["connected_112"] and done["simulated_system"]
+    case = await repo.get_case("CASE-B1")
+    assert case is not None and case.emergency_112_connected and case.hospital is not None
 
 
 def test_telemetry_counts_only_real_live_turns() -> None:

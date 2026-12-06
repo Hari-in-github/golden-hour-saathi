@@ -654,3 +654,15 @@ b, strong { font-weight: 600; }
   .journey-title { font-size: var(--fs-label); }
   .journey-note { display: none; }
 }
+
+/* A step in a government system the demo simulates: says which, every time. */
+.sim-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px dashed #b9c4bd;
+  border-radius: 999px;
+  color: var(--muted, #5f6b65);
+  font-size: var(--fs-label);
+  white-space: nowrap;
+}

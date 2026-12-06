@@ -80,7 +80,10 @@ class PoliceRecord(BaseModel):
     confirmation_window_hours: int = 24
     confirmed_at: datetime | None = None
     # The officer's decision. "timed_out" is derived from the clock, never recorded by a person.
-    decision: str = "pending"  # pending | confirmed | info_requested | rejected
+    decision: str = "pending"  # pending | confirmed | rejected | transferred (info_requested: older cases)
+    # The station officer eDAR routes the request to; the officer decides, signed in to eDAR.
+    assigned_officer: str | None = None
+    transferred_to: str | None = None  # another district's police, when the officer sends the case on
     decision_reason: str | None = None
     decided_at: datetime | None = None
     spoken_confirmation_transcript: str | None = None
@@ -127,7 +130,7 @@ class GoodSamaritanReward(BaseModel):
     hospital_certificate_id: str | None = None
     police_certificate_id: str | None = None
     reward_amount_inr: int = 25_000
-    status: str = "not_started"  # not_started | pending_certs | filed | approved
+    status: str = "not_started"  # not_started | pending_certs | nominated (details sent to police) | approved
     filed_at: datetime | None = None
 
 

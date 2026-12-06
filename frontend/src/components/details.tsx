@@ -46,6 +46,19 @@ export function DetailsSwitch() {
 
 const PLAIN: Record<string, (status: string | null) => string> = {
   connect_112_and_alert_hospital: () => "Connected 112 and alerted the nearest covered hospital",
+  call_112_with_caller: (s) =>
+    s === "awaiting_confirmation" ? "Ready to call 112: waiting for the caller's haan" : "Called 112 with the caller on the line",
+  register_patient_on_tms: (s) =>
+    s === "awaiting_confirmation"
+      ? "Ready to register on TMS 2.0: waiting for haan"
+      : s === "needs_information"
+        ? "Needs to know who declared it life-threatening"
+        : "Registered on TMS 2.0",
+  get_edar_request: () => "Read the request in eDAR",
+  submit_claim_on_tms: (s) =>
+    s === "awaiting_confirmation" ? "Ready to submit the claim on TMS 2.0: waiting for haan" : "Submitted the claim on TMS 2.0",
+  record_helper_for_rahveer: (s) =>
+    s === "awaiting_confirmation" ? "Ready to record the helper: waiting for haan" : "Recorded the helper for the award",
   get_first_aid_guidance: () => "Looked up approved first-aid steps",
   explain_good_samaritan_rights: () => "Looked up the helper's legal protection",
   lookup_grounded_rule: () => "Checked the scheme rules",
@@ -65,7 +78,13 @@ const PLAIN: Record<string, (status: string | null) => string> = {
   check_police_clock: () => "Checked the police deadline",
   handoff_to_doctor: () => "Handed care to the doctor",
   record_police_decision: (s) =>
-    s === "awaiting_confirmation" ? "Prepared the officer's decision: waiting for confirmation" : "Recorded the officer's decision",
+    s === "awaiting_confirmation"
+      ? "Read back the officer's decision: waiting for the officer's haan"
+      : s === "needs_information"
+        ? "Needs one more detail from the officer"
+        : s === "not_allowed"
+          ? "That choice is closed for this case"
+          : "Recorded the officer's decision",
   escalate_police_timeout: () => "Escalated to the senior police officer",
   check_claim_pack: () => "Checked the claim against the scheme rules",
 };

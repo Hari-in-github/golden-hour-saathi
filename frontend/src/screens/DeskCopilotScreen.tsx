@@ -12,11 +12,14 @@ import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
 type StaffRole = Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
 
+// Who is speaking to the agent on each staff screen.
+const SPEAKER: Record<StaffRole, string> = { desk_copilot: "Staff", police_caller: "Officer", claim_family: "Billing" };
+
 function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
   const c = detail?.case;
   if (role === "police_caller") {
-    const who = [c?.police.officer_name, c?.police.station_name].filter(Boolean).join(" · ");
-    return who ? `Call to ${who}` : "Call to the station officer";
+    const who = [c?.police.officer_name ?? c?.police.assigned_officer, c?.police.station_name].filter(Boolean).join(" · ");
+    return who ? `Signed in to eDAR: ${who}` : "The station officer, signed in to eDAR";
   }
   if (role === "claim_family") {
     return `Hospital billing, and the family in ${languageName(c?.treatment.family_notice_language ?? c?.patient.family_language)}`;
@@ -41,16 +44,17 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
     ],
   },
   police_caller: {
-    title: "Police verification call",
-    who: "An outbound phone call to the station officer: the officer only answers the phone",
+    title: "Officer's eDAR assistant",
+    who: "Used by: the station officer, signed in to eDAR",
     intro:
-      "The agent explains the case and records what the officer decides: confirm, ask for more information, or reject. It never decides for the police.",
+      "TMS 2.0 sent the hospital's request to the station on eDAR. The officer asks anything about the case and decides: accept, reject, or send it to another district. The assistant reads the decision back and records it only after the officer's “haan”. It never suggests a decision.",
     icon: <PhoneOutgoing size={18} />,
     prompts: [
-      { label: "Officer confirms", text: "Main SI Vikram, Station 14 se. NH-44 wala accident maine verify kar liya hai, main confirm karta hoon." },
-      { label: "Officer needs details", text: "Main SI Vikram. Pehle accident ka exact time aur jagah bataiye, tab confirm karunga." },
-      { label: "Officer rejects", text: "Main SI Vikram. Yeh road accident nahi tha, ghar par girne se chot lagi hai. Main reject karta hoon." },
-      { label: "Time left?", text: "Police confirmation ke liye kitna time bacha hai?" },
+      { label: "Case details?", text: "Is case mein accident kab aur kahan hua, aur patient ko kya chot hai?" },
+      { label: "Time left?", text: "Is case par decision ke liye kitna time bacha hai?" },
+      { label: "Accept", text: "Maine verify kar liya, yeh road accident hi hai. Accept kar do." },
+      { label: "Another district", text: "Yeh jagah hamare district mein nahi aati, Barabanki ki hai. Wahan bhej do." },
+      { label: "Reject", text: "Yeh road accident nahi tha, ghar par girne se chot lagi hai. Reject kar do." },
     ],
   },
   claim_family: {
@@ -61,6 +65,7 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
     icon: <Wallet size={18} />,
     prompts: [
       { label: "Is the claim ready?", text: "Is the PM-RAHAT claim pack ready to submit?" },
+      { label: "Submit the claim", text: "Claim pack check karke TMS par submit kar do." },
       { label: "Family compensation", text: "Family ko kya compensation mil sakta hai?" },
       { label: "Is ₹1.5 lakh paid to us?", text: "Kya 1.5 lakh rupaye family ke account mein aayenge?" },
     ],
@@ -102,6 +107,11 @@ export function DeskCopilotScreen({
     // One confirmation path: the voice session executes it and tells the agent.
     confirmPending(actionId);
     window.setTimeout(() => void onRefreshCase(caseId), 800);
+  };
+
+  const handleSettleClaim = async () => {
+    await api.settleClaim(caseId);
+    await onRefreshCase(caseId);
   };
 
   const handleAdvanceClock = async (payload: { police_hours_elapsed?: number; treatment_days_elapsed?: number; add_spend_inr?: number }) => {
@@ -159,7 +169,7 @@ export function DeskCopilotScreen({
               ) : (
                 <div key={item.id} className={`bubble ${item.speaker}`}>
                   <div className="bubble-meta">
-                    {item.speaker === "user" ? "Speaker" : "Agent"}
+                    {item.speaker === "user" ? SPEAKER[role] : "Agent"}
                     {item.speaker === "agent" && item.latencyMs ? ` · ${(item.latencyMs / 1000).toFixed(1)} s` : ""}
                   </div>
                   <div>{item.text}</div>
@@ -223,7 +233,8 @@ export function DeskCopilotScreen({
         </div>
       </div>
 
-      <CaseStatusPanel detail={caseDetail} role={role} onAdvanceClock={handleAdvanceClock} onResetDemo={onResetDemo} />
+      <CaseStatusPanel detail={caseDetail} role={role} onAdvanceClock={handleAdvanceClock} onSettleClaim={handleSettleClaim}
+            onResetDemo={onResetDemo} />
     </div>
   );
 }

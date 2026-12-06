@@ -27,7 +27,14 @@ from golden_hour_saathi.api.schemas import (
     StaffCopilotRequest,
 )
 from golden_hour_saathi.config import get_settings
-from golden_hour_saathi.domain.models import AccidentCase, PatientInfo, RoleAgent, utc_now
+from golden_hour_saathi.domain.models import (
+    AccidentCase,
+    AuditEvent,
+    FunnelStage,
+    PatientInfo,
+    RoleAgent,
+    utc_now,
+)
 from golden_hour_saathi.domain.rules import (
     compute_claim_eligibility,
     compute_compensation_options,
@@ -38,7 +45,7 @@ from golden_hour_saathi.domain.rules import (
     compute_treatment_coverage,
     derive_police_status,
 )
-from golden_hour_saathi.domain.state_machine import compute_district_funnel
+from golden_hour_saathi.domain.state_machine import advance_funnel_stage, compute_district_funnel
 from golden_hour_saathi.kb import get_retriever
 from golden_hour_saathi.storage import SQLiteCaseRepository
 from golden_hour_saathi.storage.seed import build_seed_cases
@@ -227,6 +234,30 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
             case.treatment.admitted_at = now - timedelta(days=req.treatment_days_elapsed)
         if req.add_spend_inr > 0:
             case.treatment.spend_inr += req.add_spend_inr
+        await repo.save_case(case)
+        await _notify_dashboard(case_id)
+        return _build_case_detail(case)
+
+    @application.post("/api/cases/{case_id}/demo/settle-claim", response_model=CaseDetailResponse)
+    async def settle_claim(case_id: str) -> CaseDetailResponse:
+        """Demo control: the State Health Agency's own decision, which no agent makes."""
+        case = await repo.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
+        if case.claim.status != "submitted":
+            raise HTTPException(status_code=409, detail="Only a claim submitted on TMS 2.0 can be settled")
+        case.claim.status = "settled"
+        case.claim.settled_at = utc_now()
+        advance_funnel_stage(case, FunnelStage.CLAIM_SETTLED)
+        case.audit_log.append(
+            AuditEvent(
+                event_id=f"EVT-{uuid.uuid4().hex[:8].upper()}",
+                case_id=case.case_id,
+                actor_role=RoleAgent.SYSTEM,
+                action="claim_settled_by_sha",
+                detail=f"State Health Agency settled claim {case.claim.claim_id} (simulated).",
+            )
+        )
         await repo.save_case(case)
         await _notify_dashboard(case_id)
         return _build_case_detail(case)

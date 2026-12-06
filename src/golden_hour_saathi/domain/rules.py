@@ -287,13 +287,13 @@ def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
 
 
 def derive_police_status(case: AccidentCase, now: datetime | None = None) -> str:
-    """not_requested | pending | confirmed | info_requested | rejected | timed_out (clock ran out, no decision).
+    """not_requested | pending | confirmed | rejected | transferred | timed_out (clock ran out, no decision).
 
     A timeout is not a rejection: treatment already given in the window stays reimbursable, while a
     rejection goes to authorised financial review. Both stop further PM-RAHAT coverage.
     """
     police = case.police
-    if police.decision in ("confirmed", "rejected"):
+    if police.decision in ("confirmed", "rejected", "transferred"):
         return police.decision
     if police.confirmed_at is not None:
         return "confirmed"
@@ -302,7 +302,7 @@ def derive_police_status(case: AccidentCase, now: datetime | None = None) -> str
     clock = compute_police_clock(police.edar_sent_at, police.confirmation_window_hours, None, now)
     if clock.is_expired:
         return "timed_out"
-    return police.decision if police.decision == "info_requested" else "pending"
+    return "pending"
 
 
 def compute_compensation_options(

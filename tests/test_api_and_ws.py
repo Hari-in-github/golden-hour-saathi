@@ -112,6 +112,12 @@ def test_voice_and_dashboard_websockets(tmp_path: Path) -> None:
             agent_tx = ws.receive_json()
             assert agent_tx["type"] == "transcript" and agent_tx["speaker"] == "agent"
             assert "112" in agent_tx["text"]
+            pending = ws.receive_json()  # 112 waits for the caller's haan
+            assert pending["type"] == "pending_confirmation"
+            assert ws.receive_json()["type"] == "case_updated"
+            ws.send_json({"type": "user_text", "text": "Haan, call karo"})
+            _ = ws.receive_json()  # user
+            _ = ws.receive_json()  # agent: 112 is on the line
             handoff_msg = ws.receive_json()
             assert handoff_msg["type"] == "a2a_handoff"
             case_msg = ws.receive_json()
@@ -279,3 +285,9 @@ def test_voice_session_reconnects_when_gemini_goes_away(tmp_path: Path, monkeypa
     # The second connection carried on the same conversation, and the line reached it.
     assert fake.handles == [None, "h1"]
     assert fake.sessions[1].sent == ["Still there?"]
+
+
+def test_only_a_submitted_claim_can_be_settled(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "settle.db", seed=True)
+    with TestClient(app) as client:
+        assert client.post("/api/cases/CASE-TX-0098/demo/settle-claim").status_code == 409

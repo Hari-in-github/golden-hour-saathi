@@ -251,6 +251,8 @@ class LiveVoiceGateway:
                     "status": status,
                     "ms": round((time.perf_counter() - started) * 1000, 1),
                     "citations": [c for c in cited if isinstance(c, str)] if isinstance(cited, list) else [],
+                    # The government system a step stands in for (all simulated in this demo).
+                    "system": safe.get("simulated_system") if isinstance(safe, dict) else None,
                 }
             )
             if status == "awaiting_confirmation":
@@ -261,7 +263,7 @@ class LiveVoiceGateway:
                         {"type": "pending_confirmation", "action": pending[-1].model_dump(mode="json")}
                     )
             elif name == "confirm_pending_action" and status not in ("no_pending_action", "error"):
-                await websocket.send_json({"type": "action_confirmed", "result": safe})
+                await websocket.send_json({"type": "action_confirmed", "result": safe, "via": "voice"})
             await self._send_case_snapshot(websocket, case_id)
 
         async def receive_from_gemini() -> None:
@@ -401,7 +403,7 @@ class LiveVoiceGateway:
             await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
         elif msg_type == "confirm_action":
             safe = _json_safe(await toolkit.confirm_pending_action(case_id, payload.get("action_id")))
-            await websocket.send_json({"type": "action_confirmed", "result": safe})
+            await websocket.send_json({"type": "action_confirmed", "result": safe, "via": "screen"})
             await self._send_case_snapshot(websocket, case_id)
             turn.mark_speech_end()
             note = (
@@ -515,7 +517,7 @@ class LiveVoiceGateway:
                     exec_res = await self.orchestrator.toolkit.confirm_pending_action(
                         case_id, payload.get("action_id")
                     )
-                    await websocket.send_json({"type": "action_confirmed", "result": exec_res})
+                    await websocket.send_json({"type": "action_confirmed", "result": exec_res, "via": "screen"})
                     await self._send_case_snapshot(websocket, case_id)
         except WebSocketDisconnect:
             return

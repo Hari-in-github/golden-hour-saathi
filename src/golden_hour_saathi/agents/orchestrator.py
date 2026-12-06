@@ -90,8 +90,18 @@ class AgentOrchestrator:
                     updated_case,
                     RoleAgent.DESK_COPILOT,
                     RoleAgent.POLICE_CALLER,
-                    "eDAR sent; schedule 24/48h police confirmation call",
+                    "Registered on TMS 2.0; TMS sent the request to the station on eDAR",
                     {"tx_id": exec_res.get("tx_id"), "edar_id": exec_res.get("edar_id")},
+                )
+                await self.repo.save_case(updated_case)
+            elif unconfirmed[-1].tool_name == "joint_call_112":
+                hosp = exec_res.get("hospital") or {}
+                handoff, _ = build_a2a_handoff(
+                    updated_case,
+                    RoleAgent.BYSTANDER,
+                    RoleAgent.DESK_COPILOT,
+                    "Incoming golden-hour victim pre-alerted",
+                    {"hospital": hosp.get("name"), "eta_minutes": hosp.get("eta_minutes")},
                 )
                 await self.repo.save_case(updated_case)
 
@@ -213,52 +223,28 @@ class AgentOrchestrator:
                     )
             else:
                 fa = self.toolkit.get_first_aid_guidance(user_text)
-                hosp_res = await self.toolkit.connect_112_and_alert_hospital(
+                call_req = await self.toolkit.request_or_execute_call_112(
                     case.case_id,
                     location_query=case.patient.crash_location or "NH-44",
+                    what_happened=user_text,
                     district=case.district,
                 )
-                tool_events.extend([fa, hosp_res])
+                tool_events.extend([fa, call_req])
                 citations.extend(fa["citations"])
-                hosp = hosp_res["hospital"]
                 is_bleeding = any(w in lower for w in ("khoon", "blood", "bleed", "raththam", "रक्त", "खून"))
-                is_unconscious = any(w in lower for w in ("behosh", "unconscious", "saans", "breath", "மயக்கம்"))
                 if lang == LanguageCode.TAMIL:
                     step = (
-                        "சுத்தமான துணியால் காயத்தை அழுத்திப் பிடியுங்கள், கழற்ற வேண்டாம்."
+                        "சுத்தமான துணியால் காயத்தை அழுத்திப் பிடியுங்கள்."
                         if is_bleeding
-                        else "மூச்சு விடுகிறாரா என்று பாருங்கள், ஹெல்மெட் அல்லது கழுத்தை வலுக்கட்டாயமாக திருப்ப வேண்டாம்."
-                    )
-                    reply = (
-                        f"நான் உதவுகிறேன். 112 உடன் இணைக்கப்பட்டு {hosp['name']} ({hosp['eta_minutes']} நிமிடம்) "
-                        f"தயாராக உள்ளது. {step}"
+                        else "மூச்சு விடுகிறாரா என்று பாருங்கள், கழுத்தை திருப்ப வேண்டாம்."
                     )
                 elif is_bleeding:
-                    reply = (
-                        f"Main madad karti hoon. 112 connect ho gaya hai aur {hosp['name']} "
-                        f"({hosp['eta_minutes']} min door) ko alert kar diya hai. "
-                        "Saaf kapde se ghaav ko zor se dabaiye, bheegne par upar ek aur kapda rakhiye. Kya woh saans le rahe hain?"
-                    )
-                elif is_unconscious:
-                    reply = (
-                        f"Main saath hoon. 112 connected hai aur {hosp['name']} ({hosp['eta_minutes']} min door) alerted hai. "
-                        "Dekhiye kya chhati uth rahi hai (saans chal rahi hai), helmet mat utariye aur paani mat dijiye."
-                    )
+                    step = "Saaf kapde se ghaav ko zor se dabaiye."
                 else:
-                    reply = (
-                        f"112 connect kar diya hai aur {hosp['name']} ({hosp['eta_minutes']} min door) ko PM-RAHAT alert bhej diya hai. "
-                        "Victim ko safe side mein rakhiye aur bataiye: kya woh behosh hain ya khoon beh raha hai?"
-                    )
-
+                    step = "Dekhiye kya woh saans le rahe hain; helmet mat utariye, paani mat dijiye."
+                reply = f"{step} {call_req['readback_text']}"
                 refreshed = await self.repo.get_case(case.case_id) or case
-                handoff, _ = build_a2a_handoff(
-                    refreshed,
-                    RoleAgent.BYSTANDER,
-                    RoleAgent.DESK_COPILOT,
-                    "Incoming golden-hour victim pre-alerted",
-                    {"hospital": hosp["name"], "eta_minutes": hosp["eta_minutes"]},
-                )
-                await self.repo.save_case(refreshed)
+                pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
 
         elif role == RoleAgent.DESK_COPILOT:
             if any(w in lower for w in ("doctor", "handoff", "hand off", "handover")):
@@ -303,28 +289,27 @@ class AgentOrchestrator:
             clk_res = await self.toolkit.check_police_clock(case.case_id)
             tool_events.append(clk_res)
             citations.append("TMS 2.0 – eDAR SOP §5.1-§5.4")
-            if any(w in lower for w in ("escalate", "timeout", "collector", "no answer")):
-                esc = await self.toolkit.escalate_police_timeout(case.case_id)
-                tool_events.append(esc)
-                reply = f"Escalated {case.case_id} ({case.police.station_name}) to District Collector / Nodal Officer."
-            elif any(w in lower for w in ("verify", "confirmed", "record", "officer", "si ")):
-                req = await self.toolkit.request_or_execute_police_confirmation(
-                    case_id=case.case_id,
-                    officer_name=case.police.officer_name or "SI Vikram Singh",
-                    spoken_transcript=user_text,
-                    confirm_immediately=False,
+            decision = (
+                "reject" if any(w in lower for w in ("reject", "nahi tha", "not a road"))
+                else "accept" if any(w in lower for w in ("accept", "confirm", "verify"))
+                else None
+            )
+            if decision is not None:
+                req = await self.toolkit.request_or_execute_police_decision(
+                    case_id=case.case_id, decision=decision, reason=user_text if decision == "reject" else "",
                 )
                 tool_events.append(req)
                 refreshed = await self.repo.get_case(case.case_id) or case
                 pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
-                reply = req["readback_text"]
+                reply = req.get("readback_text") or req.get("message", "")
             else:
                 clk = clk_res["clock"]
+                summary = clk_res["case_summary"]
                 reply = (
-                    f"Calling {case.police.station_name} for eDAR {case.police.edar_id or case.case_id} "
-                    f"(PM-RAHAT {case.treatment.pm_rahat_tx_id or 'pending'}). "
-                    f"Clock: {clk['remaining_hours']}h left of {int(clk['limit_hours'])}h window. "
-                    "Officer, please speak your confirmation to verify this accident case."
+                    f"eDAR {case.police.edar_id or case.case_id} (treatment {summary['pm_rahat_treatment_id'] or 'pending'}): "
+                    f"crash at {summary['crash_location']}, {summary['crash_time_ist']}; {summary['hospital']}. "
+                    f"{clk['remaining_hours']} h left of {int(clk['limit_hours'])} h. "
+                    "You can accept it, reject it with a reason, or send it to another district."
                 )
 
         else:  # RoleAgent.CLAIM_FAMILY
@@ -335,7 +320,7 @@ class AgentOrchestrator:
                     confirm_immediately=False,
                 )
                 tool_events.append(gs_res)
-                citations.append("MoRTH Good Samaritan Award Scheme §4")
+                citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
                 refreshed = await self.repo.get_case(case.case_id) or case
                 pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
                 reply = gs_res["readback_text"]
@@ -352,7 +337,6 @@ class AgentOrchestrator:
                 citations.extend(elig["citations"])
                 req = await self.toolkit.request_or_execute_submit_claim(
                     case_id=case.case_id,
-                    settle_immediately=True,
                     confirm_immediately=False,
                 )
                 tool_events.append(req)
@@ -379,25 +363,30 @@ class AgentOrchestrator:
         exec_res: dict[str, Any],
         lang: LanguageCode,
     ) -> str:
+        if tool_name == "joint_call_112":
+            hosp = exec_res.get("hospital") or {}
+            return (
+                f"112 is on the line with you and has the details: {exec_res.get('reply_from_112')} "
+                f"{hosp.get('name')} ({hosp.get('eta_minutes')} min) is alerted."
+            )
         if tool_name == "open_pm_rahat_and_edar":
             return (
-                f"Confirmed! PM-RAHAT case {exec_res.get('tx_id')} opened, eDAR {exec_res.get('edar_id')} "
-                f"sent ({exec_res.get('window_hours')}h police clock started), and family notified: {exec_res.get('family_notice')}"
+                f"Done. Registered on TMS 2.0 as {exec_res.get('tx_id')}; TMS sent the police request on eDAR "
+                f"({exec_res.get('window_hours')} h). Family told: {exec_res.get('family_notice')}"
             )
-        if tool_name == "record_police_confirmation":
-            return (
-                f"Confirmed! Police confirmation locked for {exec_res.get('edar_id')} by "
-                f"{exec_res.get('officer_name')}. Case turned green (police_confirmed)."
-            )
+        if tool_name in ("record_police_confirmation", "record_police_decision"):
+            if exec_res.get("decision") in ("rejected", "transferred"):
+                return f"Recorded in eDAR. {exec_res.get('detail')}"
+            return f"Recorded in eDAR: {exec_res.get('officer_name')} accepted {exec_res.get('edar_id')}."
         if tool_name == "submit_sha_claim":
             return (
-                f"Confirmed! Claim {exec_res.get('claim_id')} ({exec_res.get('sha_reference_id')}) "
-                f"submitted for ₹{exec_res.get('reimbursable_inr', 0):,} — status: {exec_res.get('status')}."
+                f"Submitted on TMS 2.0: claim {exec_res.get('claim_id')} for ₹{exec_res.get('reimbursable_inr', 0):,}. "
+                "The State Health Agency reviews it."
             )
         if tool_name == "file_good_samaritan_reward":
             return (
-                f"Confirmed! ₹{exec_res.get('reward_amount_inr', 25000):,} Good Samaritan reward filed "
-                f"(certs: {exec_res.get('hospital_certificate_id')}, {exec_res.get('police_certificate_id')})."
+                "Recorded the helper's details and sent them to the police. The District Magistrate's committee "
+                f"decides the ₹{exec_res.get('reward_amount_inr', 25000):,} award."
             )
         return f"Confirmed and executed {tool_name}."
 

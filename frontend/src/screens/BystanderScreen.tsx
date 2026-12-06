@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ambulance, Hospital, Mic, MicOff, Phone, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Ambulance, CheckCircle2, Hospital, Mic, MicOff, Phone, Send, ShieldCheck } from "lucide-react";
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { CallStrip } from "../components/CallStrip";
 import { useNow } from "../components/GoldenHourClock";
@@ -31,7 +31,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
   const caseId = caseDetail?.case.case_id ?? "CASE-TX-0098";
   const [textInput, setTextInput] = useState("");
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, transcripts, sendText, toggleMic } = useVoiceSession(
+  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, transcripts, pendingAction, sendText, confirmPending, toggleMic } = useVoiceSession(
     "bystander",
     caseId,
     onCaseUpdated
@@ -93,6 +93,19 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
             )}
           </div>
 
+          {pendingAction && (
+            <div className="confirm-banner">
+              <div className="confirm-title">Before calling 112: nothing has happened yet</div>
+              <div>{pendingAction.readback_text}</div>
+              <div className="confirm-actions">
+                <button className="btn success" onClick={() => confirmPending(pendingAction.action_id)}>
+                  <CheckCircle2 size={15} /> Call 112 (&ldquo;haan&rdquo;)
+                </button>
+                <span className="muted small">or say &ldquo;haan&rdquo;</span>
+              </div>
+            </div>
+          )}
+
           <div className="prompt-row">
             <span className="prompt-label">Try a line:</span>
             {EXAMPLES.map((p) => (
@@ -123,7 +136,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
           <div className="section-head">
             <Ambulance size={16} /> {c?.emergency_112_connected ? "Help is on the way" : "Help: not called yet"}
             <span className={`pill ${c?.emergency_112_connected ? "green" : "amber"}`}>
-              {c?.emergency_112_connected ? "112 connected" : "Waiting for the caller"}
+              {c?.emergency_112_connected ? "112 on a joint call" : "Waiting for the caller"}
             </span>
           </div>
           {hospital ? (
@@ -154,7 +167,10 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
               </div>
             </>
           ) : (
-            <p className="hint">Once the caller says where they are, the agent connects 112 and warns the nearest covered hospital.</p>
+            <p className="hint">
+              Once the caller says where they are, the agent reads back what it will tell 112. After the caller&rsquo;s &ldquo;haan&rdquo; it
+              calls 112 with the caller on the line and warns the nearest covered hospital. <span className="sim-tag">112 simulated</span>
+            </p>
           )}
           <p className="hint">Sample hospital list for the demo. 112 and doctors decide where the patient goes; scheme cover never overrides that.</p>
         </div>

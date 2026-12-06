@@ -22,6 +22,16 @@ function base64ToInt16(b64: string): Int16Array {
 
 const MAX_ATTEMPTS = 5;
 
+// Who says "haan" on each call.
+const CONFIRMER: Record<RoleAgent, string> = {
+  bystander: "The caller",
+  desk_copilot: "Staff",
+  police_caller: "The officer",
+  claim_family: "Billing",
+  staff_copilot: "Staff",
+  system: "Staff",
+};
+
 export type VoiceMode = "connecting" | "reconnecting" | "gemini_live" | "simulator" | "error";
 
 export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: (c: AccidentCase) => void) {
@@ -133,7 +143,11 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       } else if (type === "tool_call") {
         const status = (msg.status as string | null) ?? null;
         const cites = (msg.citations as string[] | undefined) ?? [];
-        const text = plainAction(msg.name as string, status);
+        const system = (msg.system as string | null) ?? undefined;
+        const text =
+          msg.name === "confirm_pending_action" && status !== "no_pending_action" && status !== "error" && status !== "action_not_found"
+            ? `${CONFIRMER[role] ?? "Staff"} said haan: done`
+            : plainAction(msg.name as string, status);
         const detail = `${msg.name}(${JSON.stringify(msg.args ?? {})})${status ? ` → ${status}` : ""} · ${msg.ms} ms`;
         const sources = Array.from(new Set([...replySourcesRef.current, ...cites]));
         replySourcesRef.current = sources;
@@ -144,7 +158,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
           if (last && last.speaker === "system" && last.text === text) {
             next[next.length - 1] = { ...last, detail: `${last.detail ?? ""}\n${detail}`, citations: Array.from(new Set([...(last.citations ?? []), ...cites])) };
           } else {
-            next.push({ id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), citations: cites, detail });
+            next.push({ id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), citations: cites, detail, system });
           }
           // An agent reply already under way in this exchange carries the sources too.
           for (let i = next.length - 1; i >= 0 && next[i].speaker !== "user"; i -= 1) {
@@ -213,15 +227,13 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         setPendingAction(msg.action as PendingAction);
       } else if (type === "action_confirmed") {
         setPendingAction(null);
-        setTranscripts((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-conf`,
-            speaker: "system",
-            text: "Confirmed by staff and done: recorded in the case log",
-            timestamp: new Date().toLocaleTimeString(),
-          },
-        ]);
+        // A spoken "haan" already has its line (the confirm step); a click on the screen gets one here.
+        if (msg.via !== "voice") {
+          const result = (msg.result as Record<string, unknown> | undefined) ?? {};
+          addSystem(`${CONFIRMER[role] ?? "Staff"} confirmed on screen: done`, {
+            system: (result.simulated_system as string | undefined) ?? undefined,
+          });
+        }
       } else if (type === "a2a_handoff") {
         const h = msg.handoff as { from_agent: string; to_agent: string; reason: string };
         setLastHandoff(`Handoff: ${h.from_agent} → ${h.to_agent} (${h.reason})`);

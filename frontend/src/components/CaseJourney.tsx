@@ -83,7 +83,7 @@ export function CaseJourney({
           </li>
         ))}
       </ol>
-      <div className="journey-foot">Government systems are simulated for the demo (TMS 2.0 · eDAR · SHA)</div>
+      <div className="journey-foot">Simulated for the demo: 112 · TMS 2.0 · eDAR · State Health Agency. Every step in them waits for a person's “haan”.</div>
     </section>
   );
 }

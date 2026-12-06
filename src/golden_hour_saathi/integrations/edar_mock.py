@@ -27,8 +27,18 @@ class PoliceConfirmationResult(BaseModel):
     transcript: str
 
 
+# The officer each station's eDAR requests go to (demo data).
+STATION_OFFICERS = {"Station 14": "SI Vikram Singh"}
+TRANSFER_LIMIT_HOURS = 3  # a request for another district is sent on within 3 h (PM-RAHAT guidelines)
+
+
+def officer_for_station(station_name: str) -> str:
+    return STATION_OFFICERS.get(station_name, f"Station House Officer, {station_name}")
+
+
 class MockEDARClient:
-    """Mock MoRTH eDAR integration for police reporting and 24/48h confirmation."""
+    """Simulated MoRTH eDAR. TMS 2.0 forwards the hospital's request here by itself (the API between the
+    two); the station officer, signed in to eDAR, accepts, rejects or sends it to another district."""
 
     def send_edar(
         self,
@@ -50,6 +60,7 @@ class MockEDARClient:
         if not case.police.edar_id:
             case.police.edar_id = f"EDAR-{case.district[:3].upper()}-{uuid.uuid4().hex[:5].upper()}"
         case.police.edar_sent_at = case.police.edar_sent_at or now
+        case.police.assigned_officer = case.police.assigned_officer or officer_for_station(case.police.station_name)
         tx_id = case.treatment.pm_rahat_tx_id or "PENDING-TX"
 
         return EDARDispatchResult(

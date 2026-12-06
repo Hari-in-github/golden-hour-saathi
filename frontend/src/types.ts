@@ -56,7 +56,9 @@ export interface PoliceRecord {
   confirmed_at: string | null;
   spoken_confirmation_transcript: string | null;
   escalated_to_collector: boolean;
-  decision: "pending" | "confirmed" | "info_requested" | "rejected";
+  decision: "pending" | "confirmed" | "info_requested" | "rejected" | "transferred";
+  assigned_officer: string | null;
+  transferred_to: string | null;
   decision_reason: string | null;
   decided_at: string | null;
 }
@@ -272,6 +274,7 @@ export interface TranscriptItem {
   turnId?: string;
   detail?: string;
   sources?: string[];
+  system?: string;
 }
 
-export type PoliceStatus = "not_requested" | "pending" | "confirmed" | "info_requested" | "rejected" | "timed_out";
+export type PoliceStatus = "not_requested" | "pending" | "confirmed" | "info_requested" | "rejected" | "transferred" | "timed_out";

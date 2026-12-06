@@ -39,11 +39,11 @@ def get_agent_registry() -> list[AgentCard]:
             role=RoleAgent.BYSTANDER,
             description=(
                 "Guides crash-site callers in Hindi/Tamil/Hinglish with approved non-diagnostic "
-                "first aid, Good Samaritan MV Act §134A rights, 112 connection, and nearest "
-                "PM-RAHAT hospital pre-alert."
+                "first aid, Good Samaritan MV Act §134A rights, a joint call to 112 with the caller on "
+                "the line (after the caller's 'haan'), and the nearest PM-RAHAT hospital's alert."
             ),
             languages=["hi", "ta", "hi-en", "bho", "en"],
-            capabilities=["first_aid_protocol", "good_samaritan_rights", "hospital_lookup", "112_dispatch"],
+            capabilities=["first_aid_protocol", "good_samaritan_rights", "hospital_lookup", "112_joint_call"],
         ),
         AgentCard(
             agent_id="saathi-desk-copilot",
@@ -55,29 +55,30 @@ def get_agent_registry() -> list[AgentCard]:
                 "and hands off to the trauma doctor."
             ),
             languages=["hi-en", "ta", "hi", "en"],
-            capabilities=["tms_open_case", "edar_dispatch", "no_deposit_notice", "limit_tracker", "doctor_handoff"],
+            capabilities=["tms_registration", "no_deposit_notice", "limit_tracker", "doctor_handoff"],
         ),
         AgentCard(
             agent_id="saathi-police-caller",
-            name="Police Caller Agent",
+            name="Officer's eDAR Assistant",
             role=RoleAgent.POLICE_CALLER,
             description=(
-                "Monitors 24/48-hour eDAR clocks, places outbound confirmation calls to the station "
-                "officer, records spoken confirmation, and escalates near-timeout cases to the Collector."
+                "Works for the station officer signed in to eDAR: reads out the request TMS 2.0 sent, answers "
+                "questions about the case, and records the officer's own decision (accept, reject, or send to "
+                "another district) after the officer's 'haan'."
             ),
             languages=["hi", "hi-en", "ta", "en"],
-            capabilities=["police_clock_monitor", "outbound_officer_call", "spoken_confirmation", "collector_escalation"],
+            capabilities=["edar_request_readout", "officer_decision_readback", "police_clock"],
         ),
         AgentCard(
             agent_id="saathi-claim-family",
             name="Claim & Family Agent",
             role=RoleAgent.CLAIM_FAMILY,
             description=(
-                "Checks claim packs against PM-RAHAT rules, submits to SHA/GIC (10-day tracker), "
-                "guides families on hit-and-run (₹2L/₹50k) or MACT, and files ₹25,000 Good Samaritan rewards."
+                "Checks claim packs against PM-RAHAT rules before billing submits them on TMS 2.0, guides "
+                "families on hit-and-run (₹2L/₹50k) or MACT, and explains the Rah-Veer award route."
             ),
             languages=["hi", "ta", "hi-en", "en"],
-            capabilities=["sha_claim_check", "sha_claim_submit", "hit_and_run_mact", "good_samaritan_reward"],
+            capabilities=["claim_check", "tms_claim_submit", "hit_and_run_mact", "rahveer_award_route"],
         ),
         AgentCard(
             agent_id="saathi-staff-copilot",
