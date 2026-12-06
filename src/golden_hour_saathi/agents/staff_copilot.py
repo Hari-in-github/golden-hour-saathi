@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from golden_hour_saathi.domain.rules import compute_police_clock, compute_treatment_coverage
+from golden_hour_saathi.domain.rules import (
+    compute_police_clock,
+    compute_treatment_coverage,
+    derive_police_status,
+)
 from golden_hour_saathi.domain.state_machine import compute_district_funnel
 from golden_hour_saathi.kb.retriever import KnowledgeRetriever, get_retriever
 from golden_hour_saathi.storage.repository import CaseRepository
@@ -35,7 +39,7 @@ class StaffCopilot:
         near_cap_cases: list[tuple[str, int, int]] = []
 
         for case in cases:
-            if case.police.edar_sent_at is not None and case.police.confirmed_at is None:
+            if case.police.edar_sent_at is not None and derive_police_status(case) in ("pending", "timed_out"):
                 clk = compute_police_clock(
                     case.police.edar_sent_at,
                     case.police.confirmation_window_hours,

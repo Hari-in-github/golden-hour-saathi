@@ -8,6 +8,7 @@ from golden_hour_saathi.domain.models import (
     HospitalInfo,
     PoliceRecord,
     TreatmentLedger,
+    utc_now,
 )
 from golden_hour_saathi.domain.rules import (
     GOOD_SAMARITAN_REWARD_INR,
@@ -75,7 +76,7 @@ def test_treatment_coverage_cap_and_day7_handover() -> None:
 
 
 def test_claim_eligibility_requires_edar_and_caps_at_150k() -> None:
-    now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    now = utc_now()
     hosp = HospitalInfo(
         hospital_id="H1",
         name="City Hospital",
@@ -106,6 +107,50 @@ def test_claim_eligibility_requires_edar_and_caps_at_150k() -> None:
     assert res_ok.eligible is True
     assert res_ok.reimbursable_inr == PM_RAHAT_CAP_INR
     assert len(res_ok.warnings) == 1
+
+    # Timeout does not forfeit prior eligible treatment
+    timed_out_case = AccidentCase(
+        case_id="C2",
+        hospital=hosp,
+        treatment=TreatmentLedger(pm_rahat_tx_id="TX-2", spend_inr=42_000),
+        police=PoliceRecord(edar_id="E2", edar_sent_at=now - timedelta(hours=30)),
+        claim=ClaimPack(
+            claimed_inr=42_000,
+            itemized_bills_attached=True,
+            discharge_summary_attached=True,
+        ),
+    )
+    res_timeout = compute_claim_eligibility(timed_out_case)
+    assert res_timeout.eligible is True
+    assert res_timeout.reimbursable_inr == 42_000
+    assert any("timed out" in w.lower() for w in res_timeout.warnings)
+
+    # Rejection still protects life-threatening stabilization given before rejection
+    rejected_lt = AccidentCase(
+        case_id="C3",
+        hospital=hosp,
+        treatment=TreatmentLedger(
+            pm_rahat_tx_id="TX-3",
+            spend_inr=25_000,
+            life_threatening=True,
+            life_threatening_declared_by="Dr. Rao",
+        ),
+        police=PoliceRecord(
+            edar_id="E3",
+            edar_sent_at=now - timedelta(hours=4),
+            decision="rejected",
+            decision_reason="Not a road accident",
+        ),
+        claim=ClaimPack(
+            claimed_inr=25_000,
+            itemized_bills_attached=True,
+            discharge_summary_attached=True,
+        ),
+    )
+    res_rej = compute_claim_eligibility(rejected_lt)
+    assert res_rej.eligible is True
+    assert res_rej.reimbursable_inr == 25_000
+    assert any("rejected" in w.lower() for w in res_rej.warnings)
 
 
 def test_sha_clock_and_compensation_and_good_samaritan() -> None:

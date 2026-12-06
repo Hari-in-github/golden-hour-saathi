@@ -107,6 +107,8 @@ class TreatmentLedger(BaseModel):
     handed_off_to_doctor: bool = False
     doctor_name: str | None = None
     handover_plan: str | None = None
+    discharge_ready: bool = False
+    discharged_at: datetime | None = None
 
 
 class ClaimPack(BaseModel):

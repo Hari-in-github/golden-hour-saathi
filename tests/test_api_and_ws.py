@@ -318,3 +318,36 @@ def test_a_reply_after_an_interruption_is_a_new_bubble(tmp_path: Path, monkeypat
         second = ws.receive_json()
         assert first["speaker"] == second["speaker"] == "agent"
         assert first["turn_id"] != second["turn_id"]
+
+
+def test_admit_endpoint_and_full_claim_settlement(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "admit.db", seed=True)
+    with TestClient(app) as client:
+        created = client.post("/api/cases", json={"district": "Lucknow", "crash_location": "NH-44 Km 22"})
+        assert created.status_code == 200
+        cid = created.json()["case"]["case_id"]
+
+        admitted = client.post(f"/api/cases/{cid}/admit")
+        assert admitted.status_code == 200
+        assert admitted.json()["case"]["treatment"]["admitted_at"] is not None
+        assert admitted.json()["case"]["stage"] == "in_hospital_60m"
+
+        # Register PM-RAHAT + confirm
+        client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Patient Asha age 29 NH-44"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Haan"})
+
+        # Police accepts + confirms
+        client.post(f"/api/cases/{cid}/turn", json={"role": "police_caller", "text": "Verified, accept kar do"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "police_caller", "text": "Haan"})
+
+        # Discharge & final bill + confirm
+        client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Finalize discharge and bill for 52000"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Haan"})
+
+        # Submit claim + confirm + SHA settle
+        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_family", "text": "Check and submit claim"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_family", "text": "Haan"})
+        settled = client.post(f"/api/cases/{cid}/demo/settle-claim")
+        assert settled.status_code == 200
+        assert settled.json()["case"]["claim"]["status"] == "settled"
+        assert settled.json()["case"]["stage"] == "claim_settled"

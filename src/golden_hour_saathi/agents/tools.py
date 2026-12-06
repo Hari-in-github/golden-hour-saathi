@@ -5,6 +5,7 @@ import uuid
 from datetime import timedelta, timezone
 from typing import Any, Literal
 
+from golden_hour_saathi.agents.a2a import build_a2a_handoff
 from golden_hour_saathi.domain.models import (
     AccidentCase,
     AuditEvent,
@@ -145,6 +146,15 @@ class CaseToolkit:
         case.audit_log.append(evt)
         return evt
 
+    @staticmethod
+    def _replace_pending(case: AccidentCase, role: RoleAgent, tool_name: str, pending: PendingAction) -> None:
+        case.pending_actions = [
+            a
+            for a in case.pending_actions
+            if not (not a.confirmed and a.actor_role == role and a.tool_name == tool_name)
+        ]
+        case.pending_actions.append(pending)
+
     # ------------------------------------------------------------------
     # Grounded Read & Guidance Tools (non-mutating / safe immediate exec)
     # ------------------------------------------------------------------
@@ -192,6 +202,8 @@ class CaseToolkit:
         lat: float | None = None,
         lng: float | None = None,
         confirm_immediately: bool = False,
+        bystander_name: str | None = None,
+        bystander_phone: str | None = None,
     ) -> dict[str, Any]:
         """A joint call: the agent dials 112 with the caller kept on the line and gives the summary; the nearest
         PM-RAHAT hospital is alerted at the same time. Nothing is dialled before the caller's 'haan'."""
@@ -201,7 +213,10 @@ class CaseToolkit:
         summary = f"Road crash at {location_query}; {what_happened or 'injuries not described yet'}; {people}"
         params = {
             "location_query": location_query,
+            "what_happened": what_happened,
             "summary": summary,
+            "bystander_name": bystander_name,
+            "bystander_phone": bystander_phone,
             "hospital": hospital.model_dump(mode="json"),
         }
         if not confirm_immediately:
@@ -217,7 +232,7 @@ class CaseToolkit:
                 readback_text=readback,
                 parameters=params,
             )
-            case.pending_actions.append(pending)
+            self._replace_pending(case, RoleAgent.BYSTANDER, "joint_call_112", pending)
             self._add_audit(case, RoleAgent.BYSTANDER, "readback_requested_call_112", readback)
             await self.repo.save_case(case)
             return {"status": "awaiting_confirmation", "action_id": pending.action_id, "readback_text": readback}
@@ -230,6 +245,13 @@ class CaseToolkit:
         location = params.get("location_query") or ""
         if location:
             case.patient.crash_location = case.patient.crash_location or location
+        what_happened = (params.get("what_happened") or "").strip()
+        if what_happened and not case.patient.injury_summary:
+            case.patient.injury_summary = what_happened
+        if params.get("bystander_name"):
+            case.good_samaritan.bystander_name = params["bystander_name"]
+        if params.get("bystander_phone"):
+            case.good_samaritan.bystander_phone = params["bystander_phone"]
         alert = self.notifier.send_hospital_pre_alert(
             hospital.phone,
             f"Case {case.case_id} at {location}; ETA {hospital.eta_minutes} min",
@@ -245,6 +267,17 @@ class CaseToolkit:
             confirmed=True,
             citations=["PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)"],
         )
+        handoff, _ = build_a2a_handoff(
+            case,
+            RoleAgent.BYSTANDER,
+            RoleAgent.DESK_COPILOT,
+            "Incoming golden-hour victim pre-alerted",
+            {
+                "hospital": hospital.name,
+                "eta_minutes": hospital.eta_minutes,
+                "injury_summary": case.patient.injury_summary,
+            },
+        )
         await self.repo.save_case(case)
         return {
             "status": "executed",
@@ -254,6 +287,7 @@ class CaseToolkit:
             "reply_from_112": reply_112,
             "hospital": hospital.model_dump(mode="json"),
             "alert_message": alert.text,
+            "handoff": handoff.model_dump(mode="json"),
         }
 
     async def mark_hospital_admitted(self, case_id: str) -> dict[str, Any]:
@@ -269,7 +303,38 @@ class CaseToolkit:
             confirmed=True,
         )
         await self.repo.save_case(case)
-        return gh.model_dump(mode="json")
+        return {**gh.model_dump(mode="json"), "stage": case.stage.value, "simulated_system": "TMS 2.0"}
+
+    async def add_treatment_spend(
+        self,
+        case_id: str,
+        amount_inr: int,
+        description: str = "",
+    ) -> dict[str, Any]:
+        case = await self._get_or_create_case(case_id)
+        if amount_inr <= 0:
+            return {"status": "needs_information", "message": "Spend amount to add must be greater than zero."}
+        new_total = self.tms.add_spend(case, amount_inr)
+        cov = compute_treatment_coverage(
+            spend_inr=new_total,
+            admitted_at=case.treatment.admitted_at,
+            has_pmjay=case.patient.has_pmjay,
+            has_private_insurance=case.patient.has_private_insurance,
+        )
+        note = f" ({description.strip()})" if description.strip() else ""
+        self._add_audit(
+            case,
+            RoleAgent.DESK_COPILOT,
+            "treatment_spend_updated",
+            f"Added ₹{amount_inr:,}{note}; total spend ₹{new_total:,} of ₹{cov.cap_inr:,}.",
+            confirmed=True,
+        )
+        await self.repo.save_case(case)
+        return {
+            "status": "executed",
+            "simulated_system": "TMS 2.0",
+            **cov.model_dump(mode="json"),
+        }
 
     async def check_treatment_limits(self, case_id: str) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
@@ -356,9 +421,13 @@ class CaseToolkit:
 
     async def check_good_samaritan_reward(self, case_id: str) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
+        assisted_in_gh = True
+        if case.treatment.admitted_at is not None:
+            assisted_in_gh = compute_golden_hour_status(case.crash_time, case.treatment.admitted_at).within_golden_hour
         res = compute_good_samaritan_eligibility(
             has_hospital_cert=bool(case.good_samaritan.hospital_certificate_id),
             has_police_cert=bool(case.good_samaritan.police_certificate_id),
+            assisted_in_golden_hour=assisted_in_gh,
         )
         return res.model_dump(mode="json")
 
@@ -382,6 +451,16 @@ class CaseToolkit:
         gender: str | None = None,
     ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
+        if case.treatment.pm_rahat_tx_id:
+            return {
+                "status": "already_registered",
+                "tx_id": case.treatment.pm_rahat_tx_id,
+                "edar_id": case.police.edar_id,
+                "message": (
+                    f"Case {case.case_id} is already registered on TMS 2.0 as {case.treatment.pm_rahat_tx_id} "
+                    f"(eDAR {case.police.edar_id or 'pending'}). Use add_treatment_spend or finalize_discharge_and_bill to update."
+                ),
+            }
         lang = _known_language(family_language) or case.patient.family_language
         if lang is None:
             unknown = f" '{family_language}' is not a language the family notice can be sent in." if family_language else ""
@@ -439,7 +518,7 @@ class CaseToolkit:
                 readback_text=readback,
                 parameters=params,
             )
-            case.pending_actions.append(pending)
+            self._replace_pending(case, RoleAgent.DESK_COPILOT, "open_pm_rahat_and_edar", pending)
             self._add_audit(
                 case,
                 RoleAgent.DESK_COPILOT,
@@ -501,6 +580,13 @@ class CaseToolkit:
             confirmed=True,
             citations=["PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)", "TMS 2.0 – eDAR SOP §5.1-§5.4"],
         )
+        handoff, _ = build_a2a_handoff(
+            case,
+            RoleAgent.DESK_COPILOT,
+            RoleAgent.POLICE_CALLER,
+            "Registered on TMS 2.0; TMS sent the request to the station on eDAR",
+            {"tx_id": tms_res.tx_id, "edar_id": edar_res.edar_id},
+        )
         await self.repo.save_case(case)
         return {
             "status": "executed",
@@ -511,6 +597,7 @@ class CaseToolkit:
             "family_notice": notice.text,
             "family_language": LANGUAGE_NAMES[lang],
             "stage": case.stage.value,
+            "handoff": handoff.model_dump(mode="json"),
         }
 
     async def _execute_police_confirmation(
@@ -518,6 +605,19 @@ class CaseToolkit:
         case: AccidentCase,
         params: dict[str, Any],
     ) -> dict[str, Any]:
+        if params.get("patient_name"):
+            case.patient.name = params["patient_name"]
+            case.patient.identity_status = "identified"
+        if params.get("family_phone"):
+            case.patient.family_phone = params["family_phone"]
+        if params.get("is_hit_and_run") is not None:
+            case.patient.is_hit_and_run = bool(params["is_hit_and_run"])
+        if params.get("issue_good_samaritan_cert"):
+            case.good_samaritan.police_certificate_id = (
+                case.good_samaritan.police_certificate_id or f"CERT-POL-{case.case_id[-4:]}"
+            )
+            if case.good_samaritan.status == "not_started":
+                case.good_samaritan.status = "pending_certs"
         res = self.edar.record_confirmation(
             case,
             officer_name=params["officer_name"],
@@ -531,8 +631,26 @@ class CaseToolkit:
             confirmed=True,
             citations=["TMS 2.0 – eDAR SOP §5.1-§5.4"],
         )
+        handoff, _ = build_a2a_handoff(
+            case,
+            RoleAgent.POLICE_CALLER,
+            RoleAgent.DESK_COPILOT,
+            "Police accepted eDAR; full PM-RAHAT cover unlocked and claim unblocked",
+            {
+                "edar_id": res.edar_id,
+                "tx_id": case.treatment.pm_rahat_tx_id,
+                "is_hit_and_run": case.patient.is_hit_and_run,
+                "police_certificate_id": case.good_samaritan.police_certificate_id,
+            },
+        )
         await self.repo.save_case(case)
-        return {"status": "executed", "simulated_system": "eDAR", **res.model_dump(mode="json"), "stage": case.stage.value}
+        return {
+            "status": "executed",
+            "simulated_system": "eDAR",
+            **res.model_dump(mode="json"),
+            "stage": case.stage.value,
+            "handoff": handoff.model_dump(mode="json"),
+        }
 
     async def request_or_execute_police_decision(
         self,
@@ -541,6 +659,10 @@ class CaseToolkit:
         reason: str = "",
         to_district: str = "",
         confirm_immediately: bool = False,
+        patient_name: str = "",
+        family_phone: str = "",
+        is_hit_and_run: bool | None = None,
+        issue_good_samaritan_cert: bool = False,
     ) -> dict[str, Any]:
         """The signed-in officer's own decision in eDAR: accept, reject (with a reason) or send to another district.
 
@@ -567,16 +689,34 @@ class CaseToolkit:
                         "message": f"A case can be sent to another district only within {TRANSFER_LIMIT_HOURS} h "
                         "of the request; the officer can accept or reject it.",
                     }
-        params = {"officer_name": officer, "decision": decision, "reason": reason.strip(),
-                  "to_district": to_district.strip()}
+        params = {
+            "officer_name": officer,
+            "decision": decision,
+            "reason": reason.strip(),
+            "to_district": to_district.strip(),
+            "patient_name": patient_name.strip(),
+            "family_phone": family_phone.strip(),
+            "is_hit_and_run": is_hit_and_run,
+            "issue_good_samaritan_cert": issue_good_samaritan_cert,
+        }
         if not confirm_immediately:
             what = {
                 "accept": "accepts this as a road accident case",
                 "reject": f"rejects it: {reason.strip()}",
                 "transfer": f"sends it to {to_district.strip()} district police",
             }[decision]
+            extras: list[str] = []
+            if patient_name.strip():
+                extras.append(f"identify patient as {patient_name.strip()}")
+            if is_hit_and_run is True:
+                extras.append("mark as hit-and-run")
+            elif is_hit_and_run is False:
+                extras.append("mark offending vehicle traced (MACT)")
+            if issue_good_samaritan_cert:
+                extras.append("issue police Good Samaritan acknowledgment")
+            extra_txt = ("; " + ", ".join(extras)) if extras else ""
             readback = (
-                f"Read-back: {officer} ({case.police.station_name}) {what}, for eDAR "
+                f"Read-back: {officer} ({case.police.station_name}) {what}{extra_txt}, for eDAR "
                 f"{case.police.edar_id or case.case_id}. Say 'haan' to record it in eDAR."
             )
             pending = PendingAction(
@@ -587,7 +727,7 @@ class CaseToolkit:
                 readback_text=readback,
                 parameters=params,
             )
-            case.pending_actions.append(pending)
+            self._replace_pending(case, RoleAgent.POLICE_CALLER, "record_police_decision", pending)
             self._add_audit(case, RoleAgent.POLICE_CALLER, "readback_requested_police_decision", readback)
             await self.repo.save_case(case)
             return {"status": "awaiting_confirmation", "action_id": pending.action_id, "readback_text": readback}
@@ -597,7 +737,15 @@ class CaseToolkit:
         decision = {"confirmed": "accept", "rejected": "reject"}.get(params["decision"], params["decision"])
         if decision == "accept":
             return await self._execute_police_confirmation(
-                case, {"officer_name": params["officer_name"], "spoken_transcript": params.get("reason") or "accepted"}
+                case,
+                {
+                    "officer_name": params["officer_name"],
+                    "spoken_transcript": params.get("reason") or "accepted",
+                    "patient_name": params.get("patient_name"),
+                    "family_phone": params.get("family_phone"),
+                    "is_hit_and_run": params.get("is_hit_and_run"),
+                    "issue_good_samaritan_cert": params.get("issue_good_samaritan_cert"),
+                },
             )
         now = utc_now()
         case.police.officer_name = params["officer_name"]
@@ -612,6 +760,8 @@ class CaseToolkit:
         elif decision == "transfer":
             case.police.decision = "transferred"
             case.police.transferred_to = params.get("to_district") or None
+            if case.police.transferred_to:
+                case.district = case.police.transferred_to
             detail = f"{params['officer_name']} sent the case to {case.police.transferred_to} district police in eDAR."
         else:  # an older stored request for more information
             case.police.decision = "pending"
@@ -622,6 +772,105 @@ class CaseToolkit:
         )
         await self.repo.save_case(case)
         return {"status": "executed", "simulated_system": "eDAR", "decision": case.police.decision, "detail": detail}
+
+    async def request_or_execute_discharge_and_bill(
+        self,
+        case_id: str,
+        final_bill_inr: int | None = None,
+        attach_bills: bool = True,
+        attach_discharge_summary: bool = True,
+        issue_hospital_gs_cert: bool = False,
+        confirm_immediately: bool = False,
+    ) -> dict[str, Any]:
+        case = await self._get_or_create_case(case_id)
+        if not case.treatment.pm_rahat_tx_id:
+            return {
+                "status": "needs_information",
+                "message": "Register the patient on TMS 2.0 before finalizing discharge and bill.",
+            }
+        bill = final_bill_inr if final_bill_inr is not None else case.treatment.spend_inr
+        if bill <= 0:
+            return {
+                "status": "needs_information",
+                "message": "Provide a positive final treatment bill amount before discharge.",
+            }
+        params = {
+            "final_bill_inr": bill,
+            "attach_bills": attach_bills,
+            "attach_discharge_summary": attach_discharge_summary,
+            "issue_hospital_gs_cert": issue_hospital_gs_cert,
+        }
+        if not confirm_immediately:
+            readback = (
+                f"Read-back: Finalize discharge for {case.treatment.pm_rahat_tx_id} with total bill ₹{bill:,}"
+                f"{' (itemized bills attached)' if attach_bills else ''}"
+                f"{' and discharge summary attached' if attach_discharge_summary else ''}, "
+                "and hand off to billing for SHA claim submission. Say 'haan' to confirm."
+            )
+            pending = PendingAction(
+                action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
+                case_id=case.case_id,
+                tool_name="finalize_discharge_and_bill",
+                actor_role=RoleAgent.DESK_COPILOT,
+                readback_text=readback,
+                parameters=params,
+            )
+            self._replace_pending(case, RoleAgent.DESK_COPILOT, "finalize_discharge_and_bill", pending)
+            self._add_audit(
+                case,
+                RoleAgent.DESK_COPILOT,
+                "readback_requested_discharge_and_bill",
+                readback,
+                confirmed=False,
+            )
+            await self.repo.save_case(case)
+            return {
+                "status": "awaiting_confirmation",
+                "action_id": pending.action_id,
+                "readback_text": readback,
+            }
+        return await self._execute_discharge_and_bill(case, params)
+
+    async def _execute_discharge_and_bill(self, case: AccidentCase, params: dict[str, Any]) -> dict[str, Any]:
+        bill = int(params["final_bill_inr"])
+        case.treatment.spend_inr = bill
+        case.claim.claimed_inr = bill
+        case.treatment.discharge_ready = True
+        case.treatment.discharged_at = utc_now()
+        case.claim.itemized_bills_attached = bool(params.get("attach_bills", True))
+        case.claim.discharge_summary_attached = bool(params.get("attach_discharge_summary", True))
+        if params.get("issue_hospital_gs_cert") or case.good_samaritan.bystander_name:
+            case.good_samaritan.hospital_certificate_id = (
+                case.good_samaritan.hospital_certificate_id or f"CERT-HOSP-{case.case_id[-4:]}"
+            )
+        self._add_audit(
+            case,
+            RoleAgent.DESK_COPILOT,
+            "finalize_discharge_and_bill",
+            f"Discharge & final bill recorded on TMS 2.0 ({case.treatment.pm_rahat_tx_id}) for ₹{bill:,}; ready for billing claim submission.",
+            confirmed=True,
+            citations=["NHA SHA Claim Settlement SOP §6.1-§6.3"],
+        )
+        handoff, _ = build_a2a_handoff(
+            case,
+            RoleAgent.DESK_COPILOT,
+            RoleAgent.CLAIM_FAMILY,
+            "Patient discharged and final bill ready for SHA claim submission",
+            {
+                "tx_id": case.treatment.pm_rahat_tx_id,
+                "claimed_inr": bill,
+                "bills_attached": case.claim.itemized_bills_attached,
+                "discharge_summary_attached": case.claim.discharge_summary_attached,
+            },
+        )
+        await self.repo.save_case(case)
+        return {
+            "status": "executed",
+            "simulated_system": "TMS 2.0",
+            "claimed_inr": bill,
+            "discharge_ready": True,
+            "handoff": handoff.model_dump(mode="json"),
+        }
 
     async def request_or_execute_submit_claim(
         self,
@@ -667,7 +916,7 @@ class CaseToolkit:
                 readback_text=readback,
                 parameters=params,
             )
-            case.pending_actions.append(pending)
+            self._replace_pending(case, RoleAgent.CLAIM_FAMILY, "submit_sha_claim", pending)
             self._add_audit(
                 case,
                 RoleAgent.CLAIM_FAMILY,
@@ -692,7 +941,14 @@ class CaseToolkit:
             case.claim.itemized_bills_attached = True
         if params.get("attach_discharge_summary", True):
             case.claim.discharge_summary_attached = True
-        res = self.sha.submit_claim(case, settle_immediately=bool(params.get("settle_immediately", False)))
+        try:
+            res = self.sha.submit_claim(case, settle_immediately=bool(params.get("settle_immediately", False)))
+        except ValueError as exc:
+            await self.repo.save_case(case)
+            return {
+                "status": "needs_information",
+                "message": str(exc),
+            }
         self._add_audit(
             case,
             RoleAgent.CLAIM_FAMILY,
@@ -751,7 +1007,7 @@ class CaseToolkit:
                 readback_text=readback,
                 parameters=params,
             )
-            case.pending_actions.append(pending)
+            self._replace_pending(case, RoleAgent.CLAIM_FAMILY, "file_good_samaritan_reward", pending)
             await self.repo.save_case(case)
             return {
                 "status": "awaiting_confirmation",
@@ -784,11 +1040,17 @@ class CaseToolkit:
             "status": "executed",
             "reward_amount_inr": case.good_samaritan.reward_amount_inr,
             "hospital_certificate_id": case.good_samaritan.hospital_certificate_id,
+            "police_certificate_id": case.good_samaritan.police_certificate_id,
             "decided_by": "District Magistrate's appraisal committee",
             "simulated_system": "police · district committee",
         }
 
-    async def confirm_pending_action(self, case_id: str, action_id: str | None = None) -> dict[str, Any]:
+    async def confirm_pending_action(
+        self,
+        case_id: str,
+        action_id: str | None = None,
+        actor_role: RoleAgent | None = None,
+    ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
         unconfirmed = [a for a in case.pending_actions if not a.confirmed]
         if not unconfirmed:
@@ -800,6 +1062,11 @@ class CaseToolkit:
                 if a.action_id == action_id:
                     target = a
                     break
+        elif actor_role is not None:
+            role_pending = [a for a in unconfirmed if a.actor_role == actor_role]
+            if not role_pending:
+                return {"status": "no_pending_action"}
+            target = role_pending[-1]
         else:
             target = unconfirmed[-1]
 
@@ -815,11 +1082,17 @@ class CaseToolkit:
             res = await self._execute_police_confirmation(case, target.parameters)
         elif target.tool_name == "record_police_decision":
             res = await self._execute_police_decision(case, target.parameters)
+        elif target.tool_name == "finalize_discharge_and_bill":
+            res = await self._execute_discharge_and_bill(case, target.parameters)
         elif target.tool_name == "submit_sha_claim":
             res = await self._execute_submit_claim(case, target.parameters)
         elif target.tool_name == "file_good_samaritan_reward":
             res = await self._execute_good_samaritan_reward(case, target.parameters)
         else:
             res = {"status": "unsupported_tool", "tool_name": target.tool_name}
+
+        if res.get("status") in ("error", "needs_information", "not_allowed", "unsupported_tool"):
+            target.confirmed = False
+            await self.repo.save_case(case)
 
         return {"confirmed_action_id": target.action_id, "tool_name": target.tool_name, **res}

@@ -6,7 +6,6 @@ import time
 import uuid
 from typing import Any
 
-from google import genai
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.auth.exceptions import GoogleAuthError
@@ -14,7 +13,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from golden_hour_saathi.agents.a2a import A2AHandoffEnvelope, build_a2a_handoff
+from golden_hour_saathi.agents.a2a import A2AHandoffEnvelope
 from golden_hour_saathi.agents.role_agents import build_adk_agents
 from golden_hour_saathi.agents.tools import (
     CaseToolkit,
@@ -53,6 +52,16 @@ def _detect_language(text: str, fallback: LanguageCode = LanguageCode.HINGLISH) 
     return fallback
 
 
+_CORRECTION_OR_QUESTION = re.compile(
+    r"\?|\b(but|par|lekin|magar|nahi|instead|change|update|correct|actually|wait|ruko)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_pure_confirmation(text: str) -> bool:
+    return is_affirmative_confirmation(text) and not bool(_CORRECTION_OR_QUESTION.search(text))
+
+
 class AgentOrchestrator:
     """Coordinates the 4 ADK role agents + A2A handoffs in live Gemini/ADK or offline mode."""
 
@@ -77,33 +86,16 @@ class AgentOrchestrator:
         case.caller_language = lang
         await self.repo.save_case(case)
 
-        # 1. Check read-back confirmation gate first across all modes
-        unconfirmed = [a for a in case.pending_actions if not a.confirmed]
-        if unconfirmed and is_affirmative_confirmation(user_text):
-            exec_res = await self.toolkit.confirm_pending_action(case.case_id, unconfirmed[-1].action_id)
-            updated_case = await self.repo.get_case(case.case_id) or case
-            handoff: A2AHandoffEnvelope | None = None
-            reply = self._format_confirmation_reply(unconfirmed[-1].tool_name, exec_res, lang)
-
-            if unconfirmed[-1].tool_name == "open_pm_rahat_and_edar":
-                handoff, _ = build_a2a_handoff(
-                    updated_case,
-                    RoleAgent.DESK_COPILOT,
-                    RoleAgent.POLICE_CALLER,
-                    "Registered on TMS 2.0; TMS sent the request to the station on eDAR",
-                    {"tx_id": exec_res.get("tx_id"), "edar_id": exec_res.get("edar_id")},
-                )
-                await self.repo.save_case(updated_case)
-            elif unconfirmed[-1].tool_name == "joint_call_112":
-                hosp = exec_res.get("hospital") or {}
-                handoff, _ = build_a2a_handoff(
-                    updated_case,
-                    RoleAgent.BYSTANDER,
-                    RoleAgent.DESK_COPILOT,
-                    "Incoming golden-hour victim pre-alerted",
-                    {"hospital": hosp.get("name"), "eta_minutes": hosp.get("eta_minutes")},
-                )
-                await self.repo.save_case(updated_case)
+        # 1. Check read-back confirmation gate first across all modes (scoped to this role)
+        role_unconfirmed = [a for a in case.pending_actions if not a.confirmed and a.actor_role == role]
+        if role_unconfirmed and _is_pure_confirmation(user_text):
+            target = role_unconfirmed[-1]
+            exec_res = await self.toolkit.confirm_pending_action(
+                case.case_id, target.action_id, actor_role=role
+            )
+            handoff_raw = exec_res.get("handoff") if isinstance(exec_res, dict) else None
+            handoff = A2AHandoffEnvelope.model_validate(handoff_raw) if isinstance(handoff_raw, dict) else None
+            reply = self._format_confirmation_reply(target.tool_name, exec_res, lang)
 
             latency_ms = round((time.perf_counter() - t0) * 1000, 1)
             await self._record_metric(case.case_id, role, lang, latency_ms)
@@ -123,17 +115,39 @@ class AgentOrchestrator:
         ai_mode = self.settings.resolved_ai_mode()
         if prefer_live_adk and ai_mode in ("vertex", "gemini_api"):
             try:
+                before_events = len(case.audit_log)
                 adk_reply = await self._run_adk_turn(role, case.case_id, user_text)
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
                 refreshed = await self.repo.get_case(case.case_id) or case
-                pending_after = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
+                pending_after = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                new_events = refreshed.audit_log[before_events:]
+                adk_citations = list(dict.fromkeys(c for ev in new_events for c in ev.citations))
+                adk_handoff: A2AHandoffEnvelope | None = None
+                for ev in reversed(new_events):
+                    if ev.action.startswith("a2a_handoff_to_"):
+                        to_val = ev.action.removeprefix("a2a_handoff_to_")
+                        adk_handoff = A2AHandoffEnvelope(
+                            handoff_id=str(ev.metadata.get("handoff_id") or f"A2A-{ev.event_id[-6:]}"),
+                            case_id=case.case_id,
+                            from_agent=ev.actor_role,
+                            to_agent=RoleAgent(to_val),
+                            reason=ev.detail,
+                            payload=ev.metadata.get("payload") or {},
+                        )
+                        break
                 await self._record_metric(case.case_id, role, lang, latency_ms)
                 return AgentTurnResult(
                     case_id=case.case_id,
                     role=role,
                     language=lang,
                     reply_text=adk_reply,
+                    citations=adk_citations,
                     pending_action=pending_after,
+                    handoff=adk_handoff,
+                    tool_events=[{"action": ev.action, "detail": ev.detail} for ev in new_events],
                     latency_ms=latency_ms,
                     mode_used=f"adk_{ai_mode}",
                 )
@@ -160,14 +174,6 @@ class AgentOrchestrator:
                 app_name="golden_hour_saathi",
                 user_id="frontline",
                 session_id=session_id,
-            )
-
-        # Ensure google-genai client defaults pick up Vertex config when needed
-        if self.settings.resolved_ai_mode() == "vertex":
-            _ = genai.Client(
-                vertexai=True,
-                project=self.settings.google_cloud_project,
-                location=self.settings.google_cloud_location,
             )
 
         runner = Runner(
@@ -247,7 +253,48 @@ class AgentOrchestrator:
                 pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
 
         elif role == RoleAgent.DESK_COPILOT:
-            if any(w in lower for w in ("doctor", "handoff", "hand off", "handover")):
+            if any(w in lower for w in ("admit", "arrived", "arrival", "pahunch")):
+                adm = await self.toolkit.mark_hospital_admitted(case.case_id)
+                tool_events.append(adm)
+                reply = (
+                    f"Admission recorded ({adm['elapsed_minutes']} min post-crash; status: {adm['status']})."
+                )
+            elif any(w in lower for w in ("discharge", "final bill", "finalize")):
+                bill_match = re.search(r"(\d[\d,]{2,})", user_text)
+                bill_amt = int(bill_match.group(1).replace(",", "")) if bill_match else None
+                req = await self.toolkit.request_or_execute_discharge_and_bill(
+                    case.case_id, final_bill_inr=bill_amt, confirm_immediately=False
+                )
+                tool_events.append(req)
+                citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
+                refreshed = await self.repo.get_case(case.case_id) or case
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = req.get("readback_text") or req.get("message", "")
+            elif any(w in lower for w in ("add spend", "add rs", "add ₹", "icu", "surgery")):
+                amt_match = re.search(r"(\d[\d,]{2,})", user_text)
+                amt = int(amt_match.group(1).replace(",", "")) if amt_match else 25_000
+                cov = await self.toolkit.add_treatment_spend(case.case_id, amt, user_text)
+                tool_events.append(cov)
+                citations.append("PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)")
+                reply = (
+                    f"Updated spend: ₹{cov['spend_inr']:,} of ₹{cov['cap_inr']:,} "
+                    f"(₹{cov['remaining_inr']:,} left, Day {cov['day_of_treatment']} of 7)."
+                )
+                if cov.get("handover_recommended"):
+                    reply += f" Handover advised -> {cov['handover_target']}."
+            elif any(w in lower for w in ("police clock", "edar")):
+                clk_res = await self.toolkit.check_police_clock(case.case_id)
+                tool_events.append(clk_res)
+                citations.append("TMS 2.0 – eDAR SOP §5.1-§5.4")
+                clk = clk_res["clock"]
+                reply = (
+                    f"Police eDAR ({clk_res.get('edar_id') or 'pending'}): status {clk_res['police_status']}, "
+                    f"{clk['remaining_hours']} h left of {int(clk['limit_hours'])} h."
+                )
+            elif any(w in lower for w in ("doctor", "handoff", "hand off", "handover")):
                 h_res = await self.toolkit.handoff_to_doctor(case.case_id, "Dr. Ananya Rao")
                 tool_events.append(h_res)
                 reply = (
@@ -289,8 +336,11 @@ class AgentOrchestrator:
                 tool_events.append(req)
                 citations.extend(["PM-RAHAT Guidelines §3-§4 (MoRTH/NHA)", "TMS 2.0 – eDAR SOP §5.1-§5.4"])
                 refreshed = await self.repo.get_case(case.case_id) or case
-                pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
-                reply = req["readback_text"]
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = req.get("readback_text") or req.get("message", "")
 
         elif role == RoleAgent.POLICE_CALLER:
             clk_res = await self.toolkit.check_police_clock(case.case_id)
@@ -382,11 +432,18 @@ class AgentOrchestrator:
                 f"Done. Registered on TMS 2.0 as {exec_res.get('tx_id')}; TMS sent the police request on eDAR "
                 f"({exec_res.get('window_hours')} h). Family told: {exec_res.get('family_notice')}"
             )
+        if tool_name == "finalize_discharge_and_bill":
+            return (
+                f"Done. Discharge recorded on TMS 2.0 for ₹{exec_res.get('claimed_inr', 0):,}; "
+                "handed off to billing for SHA claim submission."
+            )
         if tool_name in ("record_police_confirmation", "record_police_decision"):
             if exec_res.get("decision") in ("rejected", "transferred"):
                 return f"Recorded in eDAR. {exec_res.get('detail')}"
             return f"Recorded in eDAR: {exec_res.get('officer_name')} accepted {exec_res.get('edar_id')}."
         if tool_name == "submit_sha_claim":
+            if exec_res.get("status") == "needs_information":
+                return exec_res.get("message") or "Claim cannot be submitted yet."
             return (
                 f"Submitted on TMS 2.0: claim {exec_res.get('claim_id')} for ₹{exec_res.get('reimbursable_inr', 0):,}. "
                 "The State Health Agency reviews it."

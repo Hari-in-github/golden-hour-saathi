@@ -77,6 +77,8 @@ export interface TreatmentLedger {
   doctor_name: string | null;
   life_threatening: boolean | null;
   life_threatening_declared_by: string | null;
+  discharge_ready?: boolean;
+  discharged_at?: string | null;
 }
 
 export interface ClaimPack {

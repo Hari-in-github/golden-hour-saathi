@@ -82,6 +82,14 @@ const PLAIN: Record<string, (status: string | null) => string> = {
       : s === "no_pending_action"
         ? "Nothing was waiting for confirmation"
         : "Couldn't complete the confirmation; the agent will say what to do next",
+  mark_hospital_admitted: () => "Recorded patient arrival at the hospital",
+  add_treatment_spend: () => "Updated treatment spend on TMS 2.0",
+  finalize_discharge_and_bill: (s) =>
+    s === "awaiting_confirmation"
+      ? "Read back the discharge and final bill: waiting for haan"
+      : s === "needs_information"
+        ? "Needs the final bill amount or documents first"
+        : "Recorded discharge & final bill on TMS 2.0",
   check_treatment_limits: () => "Checked the cover and days left",
   check_police_clock: () => "Checked the police deadline",
   handoff_to_doctor: () => "Handed care to the doctor",

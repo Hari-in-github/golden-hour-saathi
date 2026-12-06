@@ -1,0 +1,86 @@
+# To Be Done — Workflow & Architecture Faults
+
+Tracked faults across the **Bystander → Hospital → Police → Claim** flow, safety gates, and voice/UI session handling.
+
+---
+
+## 1. Bystander (`bystander`) → Hospital (`desk_copilot`)
+
+- [x] **Persist bystander injury description on `PatientInfo`**
+  - **Resolved:** `_execute_call_112` now persists `injury_summary`, `bystander_name`, and `bystander_phone`.
+
+- [x] **Wire `mark_hospital_admitted` into the workflow so `IN_HOSPITAL_GOLDEN_HOUR` is reachable**
+  - **Resolved:** Exposed in `CaseToolkit`, `build_live_tools`, `build_adk_agents`, `POST /api/cases/{case_id}/admit`, and `"Mark patient arrived"` in `CaseStatusPanel`.
+
+- [x] **Capture Good Samaritan identity & validate the 60-minute condition**
+  - **Resolved:** `bystander_name`/`bystander_phone` captured on 112 call; `check_good_samaritan_reward` checks `admitted_at` vs `crash_time` and `orchestrator.py` no longer hardcodes `"Arjun Verma"`.
+
+---
+
+## 2. Hospital (`desk_copilot`) → Police (`police_caller`)
+
+- [x] **Expose real treatment spend & discharge updates (while preserving `initial_spend_inr=18_400` default for initial package)**
+  - **Resolved:** Added `add_treatment_spend` and `finalize_discharge_and_bill` tools, ADK/live bindings, and UI prompts/status display.
+
+- [x] **Guard `register_patient_on_tms` against duplicate registration**
+  - **Resolved:** `request_or_execute_open_pm_rahat_and_edar` returns `already_registered` when `pm_rahat_tx_id` is already set.
+
+- [x] **Fix ADK text-mode `tool_open_pm_rahat` signature mismatch**
+  - **Resolved:** `tool_open_pm_rahat` now accepts optional `patient_name`, `age_is_estimate`, `gender`, `life_threatening`, and `life_threatening_declared_by`.
+
+- [x] **Provide `check_police_clock` to `DESK_COPILOT`**
+  - **Resolved:** Bound in both `build_live_tools` and `build_adk_agents` for `DESK_COPILOT`.
+
+---
+
+## 3. Police (`police_caller`) → Transfer, Rejection & Timeout
+
+- [x] **Handle district `transfer` without dead-ending the case or keeping false bottleneck alerts**
+  - **Resolved:** `transferred` updates `case.district` and is excluded (along with `rejected`) from `StaffCopilot` and `compute_district_funnel` pending bottleneck alerts.
+
+- [x] **Allow eligible pre-timeout / pre-decision stabilization claims on `timed_out` and `rejected` cases**
+  - **Resolved:** `compute_claim_eligibility` permits pre-timeout / qualifying life-threatening pre-rejection claims with appropriate warnings.
+
+---
+
+## 4. Claim & Family (`claim_family`)
+
+- [x] **Validate full claim eligibility before the read-back confirmation gate**
+  - **Resolved:** `confirm_pending_action` validates and keeps `target.confirmed = False` on `needs_information`/`not_allowed`/`error`; `_execute_submit_claim` catches `ValueError` cleanly.
+
+- [x] **Expose `get_family_compensation_guidance` to the `CLAIM_FAMILY` live voice agent**
+  - **Resolved:** Added to `CLAIM_FAMILY` live tools.
+
+---
+
+## 5. Confirmation Gate (`PendingAction`) Safety Bugs
+
+- [x] **Scope `confirm_pending_action` to `actor_role` and support cancellation/replacement**
+  - **Resolved:** `confirm_pending_action` accepts `actor_role`, `_replace_pending` supersedes unconfirmed actions of the same role/tool, and `live_gateway.py` / `orchestrator.py` pass `role`.
+
+- [x] **Stop over-eager affirmative regex interception in `AgentOrchestrator.handle_turn`**
+  - **Resolved:** `_is_pure_confirmation` ignores utterances containing correction/question markers (`but`, `par`, `lekin`, `?`, etc.).
+
+- [ ] **Prevent same-turn self-confirmation in Gemini Live tool execution**
+  - **Where:** `src/golden_hour_saathi/voice/live_gateway.py` (lines 284–286)
+  - **Remaining:** Guard `run_tool` so `confirm_pending_action` cannot be executed in the exact same model response batch as the tool that just created the `PendingAction`.
+
+---
+
+## 6. Concurrency, Persistence & Frontend Audio/UI Faults
+
+- [x] **Serialize `SQLiteCaseRepository` mutations and enable WAL**
+  - **Resolved:** Added `asyncio.Lock`, `timeout=10.0`, and `PRAGMA journal_mode=WAL` in `sqlite_store.py`.
+
+- [x] **Separate mic (16 kHz) and playback (24 kHz) `AudioContext` instances**
+  - **Resolved:** Split `micCtxRef` and `playbackCtxRef` in `frontend/src/audio/useVoiceSession.ts` with proper cleanup on stop/unmount.
+
+- [x] **Disable or warn on text inputs/chips when voice WebSocket is in `error` state**
+  - **Resolved:** `BystanderScreen.tsx` and `DeskCopilotScreen.tsx` disable inputs/chips and show an unavailable placeholder when `mode === "error"`.
+
+- [x] **Complete ADK text-turn metadata (`citations`, `tool_events`, `handoff`) and remove unused `genai.Client`**
+  - **Resolved:** `AgentOrchestrator._run_adk_turn` / `handle_turn` now extracts citations, tool events, and A2A handoffs from newly recorded audit events.
+
+- [ ] **Preserve transcripts across tab switches**
+  - **Where:** `frontend/src/App.tsx`, `frontend/src/audio/useVoiceSession.ts`
+  - **Remaining:** Keep per-role/per-case transcript cache in parent state or context if cross-tab transcript persistence during a live session is desired.

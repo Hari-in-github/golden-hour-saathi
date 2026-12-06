@@ -9,8 +9,15 @@
         "role": "bystander",
         "language": "hi-en",
         "user_text": "Highway pe accident hua hai, aadmi behosh hai aur khoon bahut beh raha hai!",
+        "expect_contains": ["112", "haan"],
+        "expect_pending_confirmation": true,
+        "expect_citations": true
+      },
+      {
+        "role": "bystander",
+        "language": "hi-en",
+        "user_text": "Haan, call karo",
         "expect_contains": ["112", "Hospital"],
-        "expect_citations": true,
         "expect_handoff_to": "desk_copilot"
       },
       {
@@ -32,7 +39,7 @@
         "role": "desk_copilot",
         "language": "hi-en",
         "user_text": "Haan, confirm kar do",
-        "expect_contains": ["TX-", "EDAR-"],
+        "expect_contains": ["TX-", "eDAR"],
         "expect_handoff_to": "police_caller"
       },
       {
@@ -45,7 +52,21 @@
         "role": "police_caller",
         "language": "hi-en",
         "user_text": "Haan",
-        "expect_contains": ["police_confirmed"]
+        "expect_contains": ["accepted", "EDAR-"],
+        "expect_handoff_to": "desk_copilot"
+      },
+      {
+        "role": "desk_copilot",
+        "language": "en",
+        "user_text": "Finalize discharge and bill for 45000",
+        "expect_pending_confirmation": true
+      },
+      {
+        "role": "desk_copilot",
+        "language": "en",
+        "user_text": "Haan",
+        "expect_contains": ["Discharge recorded", "45,000"],
+        "expect_handoff_to": "claim_family"
       },
       {
         "role": "claim_family",
@@ -57,7 +78,7 @@
         "role": "claim_family",
         "language": "en",
         "user_text": "Yes confirm",
-        "expect_contains": ["settled", "CLM-"]
+        "expect_contains": ["Submitted on TMS 2.0", "CLM-"]
       }
     ]
   },

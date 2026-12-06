@@ -375,6 +375,19 @@ button:focus-visible, a:focus-visible, .input:focus-visible, .select:focus-visib
 }
 .confirm-title { font-weight: 600; font-size: var(--fs-body); }
 .confirm-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.handoff-banner {
+  background: var(--green-soft);
+  border: 1px solid var(--green-line);
+  color: var(--green);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
 .input-row { display: flex; gap: 8px; margin-top: 12px; }
 .input-row .input { flex: 1; min-width: 0; }
 

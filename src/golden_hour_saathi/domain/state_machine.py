@@ -10,7 +10,11 @@ from golden_hour_saathi.domain.models import (
     StationBottleneck,
     utc_now,
 )
-from golden_hour_saathi.domain.rules import compute_golden_hour_status, compute_police_clock
+from golden_hour_saathi.domain.rules import (
+    compute_golden_hour_status,
+    compute_police_clock,
+    derive_police_status,
+)
 
 STAGE_ORDER: dict[FunnelStage, int] = {
     FunnelStage.CRASH_REPORTED: 0,
@@ -75,8 +79,9 @@ def compute_district_funnel(
             claim_settled += 1
             total_secured += case.claim.approved_inr or min(case.claim.claimed_inr, case.treatment.cap_inr)
 
-        # Bottleneck detection on pending police confirmations
-        if case.police.edar_sent_at is not None and case.police.confirmed_at is None:
+        # Bottleneck detection on pending or timed-out police confirmations (exclude rejected/transferred)
+        police_status = derive_police_status(case, now_dt)
+        if case.police.edar_sent_at is not None and police_status in ("pending", "timed_out"):
             clk = compute_police_clock(
                 case.police.edar_sent_at,
                 case.police.confirmation_window_hours,

@@ -262,8 +262,15 @@ class LiveVoiceGateway:
                     await websocket.send_json(
                         {"type": "pending_confirmation", "action": pending[-1].model_dump(mode="json")}
                     )
-            elif name == "confirm_pending_action" and status not in ("no_pending_action", "error"):
+            elif name == "confirm_pending_action" and status not in (
+                "no_pending_action",
+                "error",
+                "needs_information",
+                "not_allowed",
+            ):
                 await websocket.send_json({"type": "action_confirmed", "result": safe, "via": "voice"})
+                if isinstance(safe, dict) and safe.get("handoff"):
+                    await websocket.send_json({"type": "a2a_handoff", "handoff": safe["handoff"]})
             await self._send_case_snapshot(websocket, case_id)
 
         async def receive_from_gemini() -> None:
@@ -362,7 +369,7 @@ class LiveVoiceGateway:
                         raw = receive.result()
                     except WebSocketDisconnect:
                         return True
-                    await self._forward_browser_message(websocket, session, toolkit, case_id, turn, raw)
+                    await self._forward_browser_message(websocket, session, toolkit, role, case_id, turn, raw)
                     continue
                 recv_task.result()  # a Gemini-side failure is raised to the reconnecting caller
                 return False
@@ -377,6 +384,7 @@ class LiveVoiceGateway:
         websocket: WebSocket,
         session: Any,
         toolkit: Any,
+        role: RoleAgent,
         case_id: str,
         turn: _TurnClock,
         raw: str,
@@ -408,8 +416,12 @@ class LiveVoiceGateway:
         elif msg_type == "barge_in":
             await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
         elif msg_type == "confirm_action":
-            safe = _json_safe(await toolkit.confirm_pending_action(case_id, payload.get("action_id")))
+            safe = _json_safe(
+                await toolkit.confirm_pending_action(case_id, payload.get("action_id"), actor_role=role)
+            )
             await websocket.send_json({"type": "action_confirmed", "result": safe, "via": "screen"})
+            if isinstance(safe, dict) and safe.get("handoff"):
+                await websocket.send_json({"type": "a2a_handoff", "handoff": safe["handoff"]})
             await self._send_case_snapshot(websocket, case_id)
             turn.mark_speech_end()
             note = (
@@ -520,10 +532,14 @@ class LiveVoiceGateway:
                     continue
 
                 if msg_type == "confirm_action":
-                    exec_res = await self.orchestrator.toolkit.confirm_pending_action(
-                        case_id, payload.get("action_id")
+                    exec_res = _json_safe(
+                        await self.orchestrator.toolkit.confirm_pending_action(
+                            case_id, payload.get("action_id"), actor_role=role
+                        )
                     )
                     await websocket.send_json({"type": "action_confirmed", "result": exec_res, "via": "screen"})
+                    if isinstance(exec_res, dict) and exec_res.get("handoff"):
+                        await websocket.send_json({"type": "a2a_handoff", "handoff": exec_res["handoff"]})
                     await self._send_case_snapshot(websocket, case_id)
         except WebSocketDisconnect:
             return

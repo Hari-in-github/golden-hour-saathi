@@ -137,3 +137,139 @@ async def test_staff_copilot_timeout_query_with_seed(tmp_path: Path) -> None:
     assert "Station 14" in resp.answer
     assert len(resp.at_risk_case_ids) >= 4
     assert len(resp.citations) >= 1
+
+
+async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "happy.db")
+    await repo.init()
+    toolkit = CaseToolkit(repo)
+    orch = AgentOrchestrator(repo)
+    cid = "CASE-HAPPY-01"
+
+    # 1. Bystander call 112 + haan
+    await orch.handle_turn(RoleAgent.BYSTANDER, cid, "Highway pe accident hua hai, bleeding!", prefer_live_adk=False)
+    await orch.handle_turn(RoleAgent.BYSTANDER, cid, "Haan", prefer_live_adk=False)
+
+    # 2. Arrival at hospital
+    adm = await toolkit.mark_hospital_admitted(cid)
+    assert adm["status"] == "admitted_on_time"
+
+    # 3. Desk opens PM-RAHAT + eDAR
+    await orch.handle_turn(
+        RoleAgent.DESK_COPILOT,
+        cid,
+        "Unknown patient age 30 crash on NH-44, family speaks Hindi",
+        prefer_live_adk=False,
+    )
+    await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
+
+    # 4. Police accepts AND updates patient identity + hit-and-run + Good Samaritan certificate
+    pol_req = await toolkit.request_or_execute_police_decision(
+        cid,
+        decision="accept",
+        patient_name="Suresh Verma",
+        is_hit_and_run=True,
+        issue_good_samaritan_cert=True,
+        confirm_immediately=False,
+    )
+    assert pol_req["status"] == "awaiting_confirmation"
+    pol_exec = await toolkit.confirm_pending_action(cid, pol_req["action_id"], actor_role=RoleAgent.POLICE_CALLER)
+    assert pol_exec["status"] == "executed"
+    assert pol_exec["handoff"]["to_agent"] == "desk_copilot"
+
+    case_mid = await repo.get_case(cid)
+    assert case_mid is not None
+    assert case_mid.patient.name == "Suresh Verma"
+    assert case_mid.patient.identity_status == "identified"
+    assert case_mid.patient.is_hit_and_run is True
+    assert case_mid.good_samaritan.police_certificate_id is not None
+
+    # 5. Hospital adds ICU spend and finalizes discharge + final bill
+    spend_res = await toolkit.add_treatment_spend(cid, 45_000, "ICU & Ortho stabilization")
+    assert spend_res["spend_inr"] == 63_400
+
+    dis_turn = await orch.handle_turn(
+        RoleAgent.DESK_COPILOT,
+        cid,
+        "Patient is ready for discharge. Finalize discharge and bill for 63400",
+        prefer_live_adk=False,
+    )
+    assert dis_turn.pending_action is not None
+    dis_conf = await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
+    assert dis_conf.handoff is not None
+    assert dis_conf.handoff.to_agent == RoleAgent.CLAIM_FAMILY
+
+    case_dis = await repo.get_case(cid)
+    assert case_dis is not None
+    assert case_dis.treatment.discharge_ready is True
+    assert case_dis.claim.claimed_inr == 63_400
+
+    # 6. Billing submits claim
+    clm_turn = await orch.handle_turn(RoleAgent.CLAIM_FAMILY, cid, "Check and submit claim", prefer_live_adk=False)
+    assert clm_turn.pending_action is not None
+    await orch.handle_turn(RoleAgent.CLAIM_FAMILY, cid, "Haan", prefer_live_adk=False)
+    case_end = await repo.get_case(cid)
+    assert case_end is not None and case_end.claim.status == "submitted"
+
+
+async def test_cross_role_confirmation_isolation_and_retry(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "iso.db")
+    await repo.init()
+    orch = AgentOrchestrator(repo)
+    cid = "CASE-ISO-01"
+
+    # Bystander creates a pending action for 112
+    b_turn = await orch.handle_turn(
+        RoleAgent.BYSTANDER,
+        cid,
+        "Highway pe accident hua hai, bleeding!",
+        prefer_live_adk=False,
+    )
+    assert b_turn.pending_action is not None
+
+    # Saying "Haan" on desk_copilot must NOT execute bystander's pending 112 call
+    await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
+    case_after = await repo.get_case(cid)
+    assert case_after is not None
+    assert case_after.emergency_112_connected is False
+    assert any(not a.confirmed and a.actor_role == RoleAgent.BYSTANDER for a in case_after.pending_actions)
+
+
+async def test_rejected_and_transferred_excluded_from_bottlenecks(tmp_path: Path) -> None:
+    from datetime import timedelta
+
+    from golden_hour_saathi.domain.models import AccidentCase, PoliceRecord, utc_now
+
+    repo = SQLiteCaseRepository(tmp_path / "bot.db")
+    await repo.init()
+    now = utc_now()
+    await repo.save_case(
+        AccidentCase(
+            case_id="CASE-REJ-01",
+            district="Lucknow",
+            police=PoliceRecord(
+                station_name="Station 14",
+                edar_id="EDAR-REJ-1",
+                edar_sent_at=now - timedelta(hours=22),
+                decision="rejected",
+                decision_reason="Not a road crash",
+            ),
+        )
+    )
+    await repo.save_case(
+        AccidentCase(
+            case_id="CASE-TRF-01",
+            district="Lucknow",
+            police=PoliceRecord(
+                station_name="Station 14",
+                edar_id="EDAR-TRF-1",
+                edar_sent_at=now - timedelta(hours=22),
+                decision="transferred",
+                transferred_to="Barabanki",
+            ),
+        )
+    )
+    copilot = StaffCopilot(repo)
+    resp = await copilot.answer_question("Which cases in my district may time out today?", district="Lucknow")
+    assert "CASE-REJ-01" not in resp.at_risk_case_ids
+    assert "CASE-TRF-01" not in resp.at_risk_case_ids

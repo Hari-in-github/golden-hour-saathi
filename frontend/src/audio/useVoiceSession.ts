@@ -47,7 +47,8 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   const [lastHandoff, setLastHandoff] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micCtxRef = useRef<AudioContext | null>(null);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const playbackCursorRef = useRef<number>(0);
@@ -71,8 +72,11 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   }, []);
 
   const playPcm24k = useCallback((b64: string, sampleRate = 24000) => {
-    const ctx = audioCtxRef.current ?? new AudioContext({ sampleRate });
-    audioCtxRef.current = ctx;
+    const ctx = playbackCtxRef.current ?? new AudioContext({ sampleRate });
+    playbackCtxRef.current = ctx;
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
     const pcm = base64ToInt16(b64);
     const float32 = new Float32Array(pcm.length);
     for (let i = 0; i < pcm.length; i += 1) {
@@ -145,7 +149,12 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         const cites = (msg.citations as string[] | undefined) ?? [];
         const system = (msg.system as string | null) ?? undefined;
         const text =
-          msg.name === "confirm_pending_action" && status !== "no_pending_action" && status !== "error" && status !== "action_not_found"
+          msg.name === "confirm_pending_action" &&
+          status !== "no_pending_action" &&
+          status !== "error" &&
+          status !== "action_not_found" &&
+          status !== "needs_information" &&
+          status !== "not_allowed"
             ? `${CONFIRMER[role] ?? "Staff"} said haan: done`
             : plainAction(msg.name as string, status);
         const detail = `${msg.name}(${JSON.stringify(msg.args ?? {})})${status ? ` → ${status}` : ""} · ${msg.ms} ms`;
@@ -236,13 +245,19 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       } else if (type === "pending_confirmation") {
         setPendingAction(msg.action as PendingAction);
       } else if (type === "action_confirmed") {
-        setPendingAction(null);
+        const result = (msg.result as Record<string, unknown> | undefined) ?? {};
+        const resStatus = String(result.status ?? "");
+        if (resStatus !== "needs_information" && resStatus !== "not_allowed" && resStatus !== "error") {
+          setPendingAction(null);
+        }
         // A spoken "haan" already has its line (the confirm step); a click on the screen gets one here.
         if (msg.via !== "voice") {
-          const result = (msg.result as Record<string, unknown> | undefined) ?? {};
-          addSystem(`${CONFIRMER[role] ?? "Staff"} confirmed on screen: done`, {
-            system: (result.simulated_system as string | undefined) ?? undefined,
-          });
+          addSystem(
+            resStatus === "needs_information" || resStatus === "not_allowed" || resStatus === "error"
+              ? String(result.message ?? result.error ?? "Confirmation could not be completed")
+              : `${CONFIRMER[role] ?? "Staff"} confirmed on screen: done`,
+            { system: (result.simulated_system as string | undefined) ?? undefined }
+          );
         }
       } else if (type === "a2a_handoff") {
         const h = msg.handoff as { from_agent: string; to_agent: string; reason: string };
@@ -271,6 +286,14 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       disposed = true;
       window.clearTimeout(retryTimer);
       stopPlayback();
+      processorRef.current?.disconnect();
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      processorRef.current = null;
+      micStreamRef.current = null;
+      void micCtxRef.current?.close();
+      micCtxRef.current = null;
+      void playbackCtxRef.current?.close();
+      playbackCtxRef.current = null;
       ws.close();
       wsRef.current = null;
     };
@@ -301,6 +324,8 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         micStreamRef.current?.getTracks().forEach((t) => t.stop());
         processorRef.current = null;
         micStreamRef.current = null;
+        void micCtxRef.current?.close();
+        micCtxRef.current = null;
         setMicActive(false);
         setLevel(0);
         if (wsRef.current?.readyState === WebSocket.OPEN && mode === "simulator") {
@@ -316,7 +341,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         const ctx = new AudioContext({ sampleRate: 16000 });
-        audioCtxRef.current = ctx;
+        micCtxRef.current = ctx;
         const src = ctx.createMediaStreamSource(stream);
         const proc = ctx.createScriptProcessor(4096, 1, 1);
         proc.onaudioprocess = (ev) => {

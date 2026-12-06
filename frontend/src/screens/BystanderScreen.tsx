@@ -43,9 +43,10 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
 
   const c = caseDetail?.case;
   const hospital = c?.hospital;
+  const inputDisabled = mode === "error";
 
   const send = (text: string, lang?: LanguageCode) => {
-    if (!text.trim()) return;
+    if (!text.trim() || inputDisabled) return;
     sendText(text.trim(), lang);
     setTextInput("");
   };
@@ -109,7 +110,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
           <div className="prompt-row">
             <span className="prompt-label">Try a line:</span>
             {EXAMPLES.map((p) => (
-              <button key={p.label} className="chip" onClick={() => send(p.text, p.lang)} title={p.text}>
+              <button key={p.label} className="chip" onClick={() => send(p.text, p.lang)} title={p.text} disabled={inputDisabled}>
                 {p.label}
               </button>
             ))}
@@ -118,13 +119,14 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
           <div className="input-row">
             <input
               className="input"
-              placeholder="Or type as the caller…"
+              placeholder={inputDisabled ? "Voice session unavailable — check server mode" : "Or type as the caller…"}
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && send(textInput)}
+              disabled={inputDisabled}
               aria-label="Type as the caller"
             />
-            <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
+            <button className="btn primary" onClick={() => send(textInput)} disabled={inputDisabled} aria-label="Send">
               <Send size={15} />
             </button>
           </div>

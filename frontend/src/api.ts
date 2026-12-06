@@ -65,6 +65,11 @@ export const api = {
       body: JSON.stringify({ action_id: actionId ?? null }),
     }),
 
+  markAdmitted: (caseId: string) =>
+    requestJson<CaseDetailResponse>(`/api/cases/${encodeURIComponent(caseId)}/admit`, {
+      method: "POST",
+    }),
+
   advanceClock: (
     caseId: string,
     payload: { police_hours_elapsed?: number; treatment_days_elapsed?: number; add_spend_inr?: number }

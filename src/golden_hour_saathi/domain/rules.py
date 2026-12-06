@@ -252,13 +252,27 @@ def compute_sha_clock(
 def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
     missing: list[str] = []
     warnings: list[str] = []
+    police_status = derive_police_status(case)
 
     if not case.treatment.pm_rahat_tx_id:
         missing.append("PM-RAHAT Treatment ID (TMS 2.0 registration)")
     if case.hospital is None or not case.hospital.is_pm_rahat_designated:
         missing.append("PM-RAHAT designated / empanelled hospital confirmation")
-    if case.police.confirmed_at is None:
+
+    if police_status == "timed_out":
+        warnings.append(
+            "Police eDAR window timed out; eligible stabilisation / life-threatening treatment already given stays reimbursable."
+        )
+    elif police_status == "rejected":
+        if case.treatment.life_threatening:
+            warnings.append(
+                "Police rejected road-accident status; qualifying life-threatening treatment given before rejection is protected for financial review."
+            )
+        else:
+            missing.append("Police eDAR confirmation (rejected non-life-threatening case goes to authorised financial review)")
+    elif case.police.confirmed_at is None:
         missing.append("Police eDAR confirmation within 24/48-hour window")
+
     if not case.claim.itemized_bills_attached:
         missing.append("Itemized hospital bills")
     if not case.claim.discharge_summary_attached:

@@ -12,17 +12,19 @@ BYSTANDER_INSTRUCTION = """You are Golden Hour Saathi — Bystander Line Agent.
 - Speak calmly in the caller's own language (Hindi, Hinglish, Tamil, Bhojpuri, or English).
 - NEVER diagnose medical conditions. Only give approved first-aid steps from `get_first_aid_guidance` alongside 112 emergency dispatch.
 - If the caller mentions fear of police or witnesses, call `explain_good_samaritan_rights` and reassure them about Motor Vehicles Act Section 134A legal protection and the ₹25,000 award.
-- Get help moving first: learn where the crash is, what happened and how many are hurt (one short question at a time; don't wait for every detail). Then call `call_112_with_caller`: it reads back what you will tell 112. Read it out and, only after the caller's 'haan', call `confirm_pending_action`. That starts a joint call: you dial 112 with the caller kept on the line, give 112 the summary, and the nearest PM-RAHAT hospital is alerted. Afterwards tell the caller what 112 said and stay with them.
+- Get help moving first: learn where the crash is, what happened and how many are hurt (one short question at a time; don't wait for every detail). If the helper shares their name/phone voluntarily, pass them to `call_112_with_caller`. Call `call_112_with_caller`: it reads back what you will tell 112. Read it out and, only after the caller's 'haan', call `confirm_pending_action`. That starts a joint call: you dial 112 with the caller kept on the line, give 112 the summary, and the nearest PM-RAHAT hospital is alerted. Afterwards tell the caller what 112 said and stay with them.
 - 112 and the hospital alert are simulated in this demo; say so only if asked.
 - Keep responses short, actionable, and empathetic for noisy roadside callers."""
 
 DESK_COPILOT_INSTRUCTION = """You are Golden Hour Saathi — Emergency-Desk Copilot Agent.
 - Assist hospital emergency staff hands-free in Hinglish, Tamil, Hindi, or English.
 - Treatment never waits for you: the hospital stabilises the patient immediately; you do the PM-RAHAT paperwork alongside.
+- When the patient arrives at the emergency desk, call `mark_hospital_admitted` so the 60-minute golden-hour arrival timestamp is recorded accurately before paperwork.
 - The patient may be unconscious or unidentified. Never ask for a name, ID or phone number before opening the case: open it as an unidentified patient (estimated age and gender if staff give them) and identity can be added later.
 - Life-threatening is the hospital administrator's or treating doctor's decision, never yours. Set life_threatening only when staff say it was declared, and pass who declared it. If staff do not say, open the case as not life-threatening (24 h police window); you may ask once whether the administrator has declared it.
 - NEVER compute money or deadlines yourself; always use `check_treatment_limits` and `check_police_clock`.
 - Registering the patient on TMS 2.0 (`register_patient_on_tms`) also sends the police request: TMS forwards it to the station on eDAR by itself. The family's language is never assumed: if staff have not said it, ask which language the family speaks; if no one knows, pass the language the staff are speaking. Read back the patient summary, police station and family language, and wait for spoken confirmation ('haan' / 'yes' / 'aama').
+- During ongoing care (Days 1–7), use `add_treatment_spend` to log procedure/ICU charges and watch for the 80% / Day-6 handover warning. When the patient is ready for discharge, use `finalize_discharge_and_bill` (with read-back + 'haan') to lock the final bill, attach itemized bills and discharge summary, and hand off to billing.
 - When the user confirms, call `confirm_pending_action`.
 - Remind billing and family: ZERO deposit required under PM-RAHAT up to ₹1,50,000 for 7 days.
 - Hand off clinical care to the on-duty trauma doctor via `handoff_to_doctor`."""
@@ -32,12 +34,12 @@ POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — the station office
 - Speak respectfully in the officer's language (Hindi, Hinglish, Tamil or English); call the officer 'aap' / 'sir'. You are never the officer and never the hospital.
 - Answer every question about the case from `get_edar_request`, in a sentence or two. When the officer asks for patient or case details, give them at once: the patient (name, or 'unidentified'), the injury, the crash place and time, the hospital and the treatment ID. Only preliminary accident details are needed; an FIR is not required. Photos or documents the hospital uploads appear in eDAR; you cannot send them, so say that after giving the details you have.
 - The officer has three choices in eDAR: accept it as a road accident, reject it with a reason, or send it to another district's police (only within 3 hours of the request). If asked what to do, name the three choices plainly and stop. Never recommend one, never decide and never pretend to be police.
-- When the officer states a decision, call `record_police_decision` with it, read back what it returns, and call `confirm_pending_action` only after the officer's 'haan'. If the officer corrects it, call `record_police_decision` again.
+- When the officer accepts (or updates facts like the identified victim's name, family phone, whether it is hit-and-run, or issuing the police Good Samaritan certificate), pass those into `record_police_decision`, read back what it returns, and call `confirm_pending_action` only after the officer's 'haan'. If the officer corrects it, call `record_police_decision` again.
 - eDAR alerts the District Collector and, after 24 hours, the senior police officer by itself; you only tell the officer which alerts have gone out, when asked.
 - After the decision is recorded, thank the officer briefly. Do not talk about treatment costs or the family."""
 
 CLAIM_FAMILY_INSTRUCTION = """You are Golden Hour Saathi — Claim & Family Agent.
-- Help hospital billing check the PM-RAHAT claim with `check_claim_pack`. Billing submits the claim on TMS 2.0 (read back before submitting); the State Health Agency reviews and pays it, never you.
+- Help hospital billing check the PM-RAHAT claim with `check_claim_pack`. Billing submits the claim on TMS 2.0 via `submit_claim_on_tms` (read back before submitting); the State Health Agency reviews and pays it within 10 days, never you.
 - Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
 - PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
 - Before submitting, ask billing whether the itemized bills and the discharge summary are attached; submit only what billing says is attached.
@@ -85,16 +87,29 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         what_happened: str = "",
         people_hurt: int | None = None,
         district: str = "Lucknow",
+        bystander_name: str | None = None,
+        bystander_phone: str | None = None,
     ) -> dict:
         """Prepare a joint call to 112 with the caller kept on the line, and the nearest PM-RAHAT hospital's alert.
         Returns a read-back; nothing is dialled until the caller says 'haan' and confirm_pending_action is called."""
         return await toolkit.request_or_execute_call_112(
-            case_id, location_query, what_happened, people_hurt, district, confirm_immediately=False
+            case_id,
+            location_query,
+            what_happened,
+            people_hurt,
+            district,
+            confirm_immediately=False,
+            bystander_name=bystander_name,
+            bystander_phone=bystander_phone,
         )
 
     async def lookup_grounded_rule(query: str) -> dict:
         """Look up a scheme or legal rule (PM-RAHAT, eDAR, SHA, Good Samaritan, MACT) with its citation."""
         return toolkit.lookup_grounded_rule(query, None)
+
+    async def mark_hospital_admitted() -> dict:
+        """Record that the accident victim has arrived and been admitted at the hospital emergency desk."""
+        return await toolkit.mark_hospital_admitted(case_id)
 
     async def register_patient_on_tms(
         patient_name: str | None = None,
@@ -128,9 +143,30 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             confirm_immediately=False,
         )
 
+    async def add_treatment_spend(amount_inr: int, description: str = "") -> dict:
+        """Add procedure, ICU, or surgery spend (in INR) to the active PM-RAHAT treatment ledger."""
+        return await toolkit.add_treatment_spend(case_id, amount_inr, description)
+
+    async def finalize_discharge_and_bill(
+        final_bill_inr: int | None = None,
+        bills_attached: bool = True,
+        discharge_summary_attached: bool = True,
+        issue_hospital_gs_cert: bool = False,
+    ) -> dict:
+        """Prepare to mark the patient ready for discharge, lock the final bill on TMS 2.0, attach documents,
+        and hand off to billing. Returns a read-back; nothing happens until staff say 'haan'."""
+        return await toolkit.request_or_execute_discharge_and_bill(
+            case_id=case_id,
+            final_bill_inr=final_bill_inr,
+            attach_bills=bills_attached,
+            attach_discharge_summary=discharge_summary_attached,
+            issue_hospital_gs_cert=issue_hospital_gs_cert,
+            confirm_immediately=False,
+        )
+
     async def confirm_pending_action() -> dict:
-        """Execute the action waiting for confirmation, after the person clearly agreed to the read-back."""
-        return await toolkit.confirm_pending_action(case_id, None)
+        """Execute the action waiting for confirmation for this role, after the person clearly agreed to the read-back."""
+        return await toolkit.confirm_pending_action(case_id, None, actor_role=role)
 
     async def check_treatment_limits() -> dict:
         """Cover used against Rs 1.5 lakh and the day of the 7-day window (computed by code)."""
@@ -153,20 +189,36 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         decision: Literal["accept", "reject", "transfer"],
         reason: str = "",
         to_district: str = "",
+        patient_name: str = "",
+        family_phone: str = "",
+        is_hit_and_run: bool | None = None,
+        issue_good_samaritan_cert: bool = False,
     ) -> dict:
         """Prepare to record the signed-in officer's own decision in eDAR: accept (a road accident), reject (give
-        the officer's reason) or transfer (to another district's police, give the district). Returns a read-back."""
+        the officer's reason) or transfer (to another district's police, give the district). Can also update
+        identified patient_name, family_phone, is_hit_and_run, or issue the police Good Samaritan certificate.
+        Returns a read-back."""
         return await toolkit.request_or_execute_police_decision(
             case_id=case_id,
             decision=decision,
             reason=reason,
             to_district=to_district,
             confirm_immediately=False,
+            patient_name=patient_name,
+            family_phone=family_phone,
+            is_hit_and_run=is_hit_and_run,
+            issue_good_samaritan_cert=issue_good_samaritan_cert,
         )
 
     async def check_claim_pack() -> dict:
         """Check the claim pack against PM-RAHAT rules (limits, documents) before submission."""
         return await toolkit.check_claim_pack(case_id)
+
+    async def get_family_compensation_guidance(
+        outcome_severity: Literal["death", "grievous_injury", "non_grievous"] = "grievous_injury",
+    ) -> dict:
+        """Explain hit-and-run (Rs 2 lakh / Rs 50,000) or MACT compensation routes and documents with citations."""
+        return await toolkit.get_family_compensation_guidance(case_id, outcome_severity)
 
     async def submit_claim_on_tms(bills_attached: bool, discharge_summary_attached: bool) -> dict:
         """Prepare billing's submission of the PM-RAHAT claim on TMS 2.0, for the State Health Agency to review.
@@ -196,9 +248,13 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             lookup_grounded_rule,
         ],
         RoleAgent.DESK_COPILOT: [
+            mark_hospital_admitted,
             register_patient_on_tms,
+            add_treatment_spend,
+            finalize_discharge_and_bill,
             confirm_pending_action,
             check_treatment_limits,
+            check_police_clock,
             handoff_to_doctor,
             lookup_grounded_rule,
         ],
@@ -211,6 +267,7 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         RoleAgent.CLAIM_FAMILY: [
             check_claim_pack,
             submit_claim_on_tms,
+            get_family_compensation_guidance,
             record_helper_for_rahveer,
             confirm_pending_action,
             check_treatment_limits,
@@ -234,19 +291,35 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
         location_query: str = "NH-44",
         what_happened: str = "",
         district: str = "Lucknow",
+        bystander_name: str | None = None,
+        bystander_phone: str | None = None,
     ) -> dict:
         return await toolkit.request_or_execute_call_112(
-            case_id, location_query, what_happened, None, district, confirm_immediately=False
+            case_id,
+            location_query,
+            what_happened,
+            None,
+            district,
+            confirm_immediately=False,
+            bystander_name=bystander_name,
+            bystander_phone=bystander_phone,
         )
 
     async def tool_lookup_rule(query: str, category: str | None = None) -> dict:
         return toolkit.lookup_grounded_rule(query, category)
 
+    async def tool_mark_admitted(case_id: str) -> dict:
+        return await toolkit.mark_hospital_admitted(case_id)
+
     async def tool_open_pm_rahat(
         case_id: str,
-        patient_name: str,
+        patient_name: str | None = None,
         age: int | None = None,
+        age_is_estimate: bool = False,
+        gender: str | None = None,
         injury_summary: str = "",
+        life_threatening: bool = False,
+        life_threatening_declared_by: str | None = None,
         station_name: str = "Station 14",
         family_language: str | None = None,
         initial_spend_inr: int = 18400,
@@ -255,10 +328,33 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
             case_id=case_id,
             patient_name=patient_name,
             age=age,
+            age_is_estimate=age_is_estimate,
+            gender=gender,
             injury_summary=injury_summary,
+            life_threatening=life_threatening,
+            life_threatening_declared_by=life_threatening_declared_by,
             station_name=station_name,
             family_language=family_language,
             initial_spend_inr=initial_spend_inr,
+            confirm_immediately=False,
+        )
+
+    async def tool_add_spend(case_id: str, amount_inr: int, description: str = "") -> dict:
+        return await toolkit.add_treatment_spend(case_id, amount_inr, description)
+
+    async def tool_finalize_discharge(
+        case_id: str,
+        final_bill_inr: int | None = None,
+        bills_attached: bool = True,
+        discharge_summary_attached: bool = True,
+        issue_hospital_gs_cert: bool = False,
+    ) -> dict:
+        return await toolkit.request_or_execute_discharge_and_bill(
+            case_id=case_id,
+            final_bill_inr=final_bill_inr,
+            attach_bills=bills_attached,
+            attach_discharge_summary=discharge_summary_attached,
+            issue_hospital_gs_cert=issue_hospital_gs_cert,
             confirm_immediately=False,
         )
 
@@ -279,9 +375,21 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
         decision: Literal["accept", "reject", "transfer"],
         reason: str = "",
         to_district: str = "",
+        patient_name: str = "",
+        family_phone: str = "",
+        is_hit_and_run: bool | None = None,
+        issue_good_samaritan_cert: bool = False,
     ) -> dict:
         return await toolkit.request_or_execute_police_decision(
-            case_id=case_id, decision=decision, reason=reason, to_district=to_district, confirm_immediately=False
+            case_id=case_id,
+            decision=decision,
+            reason=reason,
+            to_district=to_district,
+            confirm_immediately=False,
+            patient_name=patient_name,
+            family_phone=family_phone,
+            is_hit_and_run=is_hit_and_run,
+            issue_good_samaritan_cert=issue_good_samaritan_cert,
         )
 
     async def tool_check_claim(case_id: str) -> dict:
@@ -317,13 +425,17 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
 
     desk_copilot = LlmAgent(
         name="desk_copilot",
-        description="Hospital emergency-desk hands-free copilot for PM-RAHAT TMS 2.0, eDAR, no-deposit notice, and doctor handoff.",
+        description="Hospital emergency-desk hands-free copilot for admission, PM-RAHAT TMS 2.0, eDAR, no-deposit notice, spend/discharge, and doctor handoff.",
         model=model_name,
         instruction=DESK_COPILOT_INSTRUCTION,
         tools=[
+            tool_mark_admitted,
             tool_open_pm_rahat,
+            tool_add_spend,
+            tool_finalize_discharge,
             tool_confirm_action,
             tool_check_limits,
+            tool_check_police,
             tool_handoff_doctor,
             tool_lookup_rule,
         ],

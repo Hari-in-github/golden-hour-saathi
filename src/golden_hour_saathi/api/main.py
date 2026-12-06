@@ -222,6 +222,16 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
         await _notify_dashboard(case_id)
         return res
 
+    @application.post("/api/cases/{case_id}/admit", response_model=CaseDetailResponse)
+    async def mark_admitted(case_id: str) -> CaseDetailResponse:
+        case = await repo.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
+        await orchestrator.toolkit.mark_hospital_admitted(case_id)
+        await _notify_dashboard(case_id)
+        updated = await repo.get_case(case_id) or case
+        return _build_case_detail(updated)
+
     @application.post("/api/cases/{case_id}/advance-clock", response_model=CaseDetailResponse)
     async def advance_clock(case_id: str, req: AdvanceClockRequest) -> CaseDetailResponse:
         case = await repo.get_case(case_id)

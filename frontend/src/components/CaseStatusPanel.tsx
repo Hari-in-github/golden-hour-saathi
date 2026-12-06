@@ -32,6 +32,12 @@ function PatientCard({ detail }: { detail: Detail }) {
       <Row label="Who">{patientLabel(detail)}</Row>
       <Row label="Injury">{c.patient.injury_summary || "—"}</Row>
       <Row label="Crash">{c.patient.crash_location || c.patient.highway_or_road || "—"}</Row>
+      {c.patient.is_hit_and_run && (
+        <Row label="Case type">
+          <span className="pill amber">Hit-and-run</span>
+        </Row>
+      )}
+      {c.patient.family_phone && <Row label="Family phone">{c.patient.family_phone}</Row>}
       <p className="hint">Treatment never waits for identity; police or family identify the patient later.</p>
     </div>
   );
@@ -55,7 +61,7 @@ function CoverMeter({ detail }: { detail: Detail }) {
   );
 }
 
-function TreatmentCard({ detail }: { detail: Detail }) {
+function TreatmentCard({ detail, onMarkAdmitted }: { detail: Detail; onMarkAdmitted?: () => void }) {
   const c = detail.case;
   return (
     <div className="card">
@@ -63,6 +69,17 @@ function TreatmentCard({ detail }: { detail: Detail }) {
         <HeartPulse size={15} /> Hospital &amp; treatment
         <span className="tag">TMS 2.0 simulated</span>
       </div>
+      <Row label="Arrival">
+        {c.treatment.admitted_at ? (
+          <span className="pill green">{ist(c.treatment.admitted_at)}</span>
+        ) : onMarkAdmitted ? (
+          <button className="btn sm" onClick={onMarkAdmitted}>
+            Mark patient arrived
+          </button>
+        ) : (
+          <span className="muted">Not recorded yet</span>
+        )}
+      </Row>
       <Row label="PM-RAHAT case">
         {c.treatment.pm_rahat_tx_id ? <strong>{c.treatment.pm_rahat_tx_id}</strong> : <span className="muted">Not opened</span>}
       </Row>
@@ -85,6 +102,16 @@ function TreatmentCard({ detail }: { detail: Detail }) {
       <Row label="Doctor">
         <Stethoscope size={13} /> {c.treatment.handed_off_to_doctor ? c.treatment.doctor_name : <span className="muted">Not handed off</span>}
       </Row>
+      <Row label="Discharge">
+        {c.treatment.discharge_ready ? (
+          <span className="pill green">Discharged · final bill {inr(c.claim.claimed_inr || detail.treatment_coverage.spend_inr)}</span>
+        ) : (
+          <span className="muted">In treatment</span>
+        )}
+      </Row>
+      {c.good_samaritan.hospital_certificate_id && (
+        <Row label="Helper cert">{c.good_samaritan.hospital_certificate_id}</Row>
+      )}
       <CoverMeter detail={detail} />
     </div>
   );
@@ -143,6 +170,9 @@ function PoliceCard({ detail, compact }: { detail: Detail; compact?: boolean }) 
         </>
       )}
       {c.police.decision_reason && <Row label="Reason">{c.police.decision_reason}</Row>}
+      {c.good_samaritan.police_certificate_id && (
+        <Row label="Helper cert">{c.good_samaritan.police_certificate_id}</Row>
+      )}
       {detail.police_status === "timed_out" && (
         <p className="hint warn-text">Cover stops, but treatment already given in the window stays reimbursable. A timeout is not a rejection.</p>
       )}
@@ -198,6 +228,13 @@ function ClaimCard({ detail }: { detail: Detail }) {
                 : "Not ready"}
         </span>
       </Row>
+      {c.claim.status === "submitted" && detail.sha_clock && (
+        <Row label="SHA 10-day clock">
+          <span className={`pill ${detail.sha_clock.is_expired ? "red" : detail.sha_clock.is_near_timeout ? "amber" : "blue"}`}>
+            <Clock size={12} /> {(detail.sha_clock.remaining_hours / 24).toFixed(1)} days left of 10 days
+          </span>
+        </Row>
+      )}
       {!claim.eligible && claim.missing_requirements.length > 0 && (
         <>
           <div className="small muted">Still needed:</div>
@@ -303,12 +340,14 @@ export function CaseStatusPanel({
   detail,
   role,
   onAdvanceClock,
+  onMarkAdmitted,
   onResetDemo,
   onSettleClaim,
 }: {
   detail: CaseDetailResponse | null;
   role: Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
   onAdvanceClock?: (p: ClockPayload) => void;
+  onMarkAdmitted?: () => void;
   onResetDemo?: () => void;
   onSettleClaim?: () => void;
 }) {
@@ -318,7 +357,7 @@ export function CaseStatusPanel({
       {role === "desk_copilot" && (
         <>
           <PatientCard detail={detail} />
-          <TreatmentCard detail={detail} />
+          <TreatmentCard detail={detail} onMarkAdmitted={onMarkAdmitted} />
           <PoliceCard detail={detail} compact />
         </>
       )}

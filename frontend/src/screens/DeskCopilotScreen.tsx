@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { CallStrip } from "../components/CallStrip";
@@ -41,6 +41,8 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
         text: "Ek anjaan patient aaya hai, behosh, koi ID nahi. Lagbhag 30 saal ka aadmi, NH-44 bike accident, sir mein chot. Dr. Rao ne life-threatening declare kiya hai. PM-RAHAT case khol do. Family Tamil bolti hai.",
       },
       { label: "Check cover left", text: "Kitna cover bacha hai aur kitne din?" },
+      { label: "Record ICU spend", text: "Add ₹45,000 ICU and surgery spend." },
+      { label: "Discharge & final bill", text: "Patient is ready for discharge. Finalize discharge and bill for ₹68,400." },
       { label: "Hand off to doctor", text: "Patient ko Dr. Ananya Rao ko hand off kar do." },
     ],
   },
@@ -54,6 +56,10 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
       { label: "Case details?", text: "Is case mein accident kab aur kahan hua, aur patient ko kya chot hai?" },
       { label: "Time left?", text: "Is case par decision ke liye kitna time bacha hai?" },
       { label: "Accept", text: "Maine verify kar liya, yeh road accident hi hai. Accept kar do." },
+      {
+        label: "Accept + identify & hit-and-run",
+        text: "Verify kar liya: patient ka naam Ramesh Kumar hai, hit-and-run case hai, aur helper ko police certificate de do. Accept kar do.",
+      },
       { label: "Another district", text: "Yeh jagah hamare district mein nahi aati, Barabanki ki hai. Wahan bhej do." },
       { label: "Reject", text: "Yeh road accident nahi tha, ghar par girne se chot lagi hai. Reject kar do." },
     ],
@@ -91,15 +97,17 @@ export function DeskCopilotScreen({
   const [textInput, setTextInput] = useState("");
   const transcriptRef = useRef<HTMLDivElement>(null);
 
-  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, toggleMic, transcripts, pendingAction, sendText, confirmPending } =
+  const { mode, modeDetail, micActive, speaking, level, lastLatencyMs, toggleMic, transcripts, pendingAction, lastHandoff, sendText, confirmPending } =
     useVoiceSession(role, caseId, onCaseUpdated);
 
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
   }, [transcripts]);
 
+  const inputDisabled = mode === "error";
+
   const send = (text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim() || inputDisabled) return;
     sendText(text.trim());
     setTextInput("");
   };
@@ -115,12 +123,27 @@ export function DeskCopilotScreen({
     await onRefreshCase(caseId);
   };
 
+  const handleMarkAdmitted = async () => {
+    await api.markAdmitted(caseId);
+    await onRefreshCase(caseId);
+  };
+
   const handleAdvanceClock = async (payload: { police_hours_elapsed?: number; treatment_days_elapsed?: number; add_spend_inr?: number }) => {
     await api.advanceClock(caseId, payload);
     await onRefreshCase(caseId);
   };
 
   const log = caseDetail?.case.audit_log ?? [];
+  const c = caseDetail?.case;
+  const handoffNotice =
+    lastHandoff ??
+    (role === "desk_copilot" && caseDetail?.police_status === "confirmed"
+      ? `Police accepted eDAR (${c?.police.edar_id ?? caseId}) — full PM-RAHAT cover unlocked and claim unblocked.`
+      : role === "claim_family" && c?.treatment.discharge_ready
+        ? `Hospital desk finalized discharge & bill (₹${(c.claim.claimed_inr || c.treatment.spend_inr).toLocaleString("en-IN")}) — ready to check and submit SHA claim.`
+        : role === "claim_family" && caseDetail?.police_status === "confirmed"
+          ? `Police accepted eDAR (${c?.police.edar_id ?? caseId}) — awaiting hospital discharge & final bill.`
+          : null);
 
   return (
     <div className="workspace">
@@ -137,6 +160,13 @@ export function DeskCopilotScreen({
             </div>
           </div>
           <p className="intro">{copy.intro}</p>
+
+          {handoffNotice && (
+            <div className="handoff-banner" role="status">
+              <ArrowRightLeft size={15} />
+              <span>{handoffNotice}</span>
+            </div>
+          )}
 
           <CallStrip
             mode={mode}
@@ -156,7 +186,7 @@ export function DeskCopilotScreen({
           <div className="prompt-row" aria-label="Example lines">
             <span className="prompt-label">Try a line:</span>
             {copy.prompts.map((p) => (
-              <button key={p.label} className="chip" onClick={() => send(p.text)} title={p.text}>
+              <button key={p.label} className="chip" onClick={() => send(p.text)} title={p.text} disabled={inputDisabled}>
                 {p.label}
               </button>
             ))}
@@ -196,13 +226,14 @@ export function DeskCopilotScreen({
           <div className="input-row">
             <input
               className="input"
-              placeholder="Or type here…"
+              placeholder={inputDisabled ? "Voice session unavailable — check server mode" : "Or type here…"}
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && send(textInput)}
+              disabled={inputDisabled}
               aria-label="Type a message to the agent"
             />
-            <button className="btn primary" onClick={() => send(textInput)} aria-label="Send">
+            <button className="btn primary" onClick={() => send(textInput)} disabled={inputDisabled} aria-label="Send">
               <Send size={15} />
             </button>
           </div>
@@ -234,8 +265,14 @@ export function DeskCopilotScreen({
         </div>
       </div>
 
-      <CaseStatusPanel detail={caseDetail} role={role} onAdvanceClock={handleAdvanceClock} onSettleClaim={handleSettleClaim}
-            onResetDemo={onResetDemo} />
+      <CaseStatusPanel
+        detail={caseDetail}
+        role={role}
+        onAdvanceClock={handleAdvanceClock}
+        onMarkAdmitted={role === "desk_copilot" ? handleMarkAdmitted : undefined}
+        onSettleClaim={handleSettleClaim}
+        onResetDemo={onResetDemo}
+      />
     </div>
   );
 }
