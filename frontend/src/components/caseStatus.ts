@@ -83,14 +83,14 @@ export function journeySteps(detail: CaseDetailResponse | null) {
     },
     {
       id: "family" as const,
-      title: "Family & Rah-Veer",
+      title: "Family",
       state: familyState,
       note:
         c?.good_samaritan.status === "nominated"
           ? "Rah-Veer nominated"
           : c?.patient.is_hit_and_run
             ? "Hit-and-run ₹2L / ₹50k"
-            : "MACT & Rah-Veer",
+            : "Status & compensation",
     },
   ];
 }
@@ -117,7 +117,7 @@ const ACTION_LABEL: Record<string, string> = {
   police_transferred: "Officer sent it to another district",
   escalate_police_verification: "Escalated to the senior police officer",
   readback_requested_submit_claim: "Read back the claim before submitting",
-  dummy_discharge_generated: "Generated dummy discharge summary & itemized bill",
+  dummy_discharge_generated: "Demo: sample discharge papers attached",
   submit_sha_claim: "Claim submitted on TMS 2.0",
   claim_settled_by_sha: "State Health Agency settled the claim",
   file_good_samaritan_reward: "Helper's details sent to police for the award",
@@ -130,7 +130,7 @@ const AGENT_NAME: Record<string, string> = {
   desk_copilot: "hospital desk",
   police_caller: "officer's eDAR assistant",
   claim_billing: "claim & billing",
-  family_support: "family & Rah-Veer",
+  family_support: "family",
   claim_family: "claim & billing",
 };
 

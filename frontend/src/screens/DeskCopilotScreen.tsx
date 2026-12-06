@@ -31,7 +31,7 @@ function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
   }
   if (role === "family_support") {
     const fam = c?.treatment.family_notice_language ?? c?.patient.family_language;
-    return fam ? `The family in ${languageName(fam)}, and the helper` : "The patient's family, and the helper";
+    return fam ? `The family in ${languageName(fam)}` : "The patient's family";
   }
   return "Emergency desk, hands-free";
 }
@@ -50,8 +50,9 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
       },
       { label: "Check cover left", text: "Kitna cover bacha hai aur kitne din?" },
       { label: "Record ICU spend", text: "Add ₹45,000 ICU and surgery spend." },
-      { label: "Discharge & final bill", text: "Patient is ready for discharge. Finalize discharge and bill for ₹68,400." },
+      { label: "Discharge & final bill", text: "Patient is ready for discharge. Final bill ₹68,400; itemized bills and discharge summary attached." },
       { label: "Hand off to doctor", text: "Patient ko Dr. Ananya Rao ko hand off kar do." },
+      { label: "Record the helper", text: "The helper agrees to share details for the Rah-Veer 25,000 award." },
     ],
   },
   police_caller: {
@@ -79,17 +80,16 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
       "Checks the discharge summary, itemized bill, and scheme rules before hospital billing submits the PM-RAHAT claim on TMS 2.0 (only after billing says “haan”).",
     icon: <Wallet size={18} />,
     prompts: [
-      { label: "Generate dummy discharge", text: "Generate a dummy discharge and final summary for this case." },
       { label: "Is the claim ready?", text: "Is the PM-RAHAT claim pack ready to submit?" },
       { label: "Submit the claim", text: "Claim pack check karke TMS par submit kar do." },
       { label: "Check treatment cap", text: "How much of the ₹1.5 lakh limit is used?" },
     ],
   },
   family_support: {
-    title: "Family status & Rah-Veer",
-    who: "Used by: the patient's family (in their language) & Good Samaritan helper",
+    title: "Family status",
+    who: "Used by: the patient's family, in their language",
     intro:
-      "Shares the current status of all case details (hospital, treatment cover, police eDAR, claim) in the family's language, updates the patient's name and personal details after “haan”, explains separate compensation (Hit-and-Run ₹2L/₹50k or MACT), and records a consented helper for the ₹25,000 Rah-Veer award.",
+      "Shares the current status of all case details (hospital, treatment cover, police eDAR, claim) in the family's language, updates the patient's name and personal details after “haan”, and explains separate compensation (Hit-and-Run ₹2L/₹50k or MACT).",
     icon: <HeartHandshake size={18} />,
     prompts: [
       { label: "Current case status", text: "Please give the family the current status of all details in this case." },
@@ -97,7 +97,6 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
       { label: "Family compensation", text: "Family ko kya compensation mil sakta hai?" },
       { label: "Is ₹1.5 lakh paid to us?", text: "Kya 1.5 lakh rupaye family ke account mein aayenge?" },
       { label: "Hit-and-run documents", text: "Hit-and-run compensation ke liye kaunse documents chahiye?" },
-      { label: "Nominate Rah-Veer", text: "Helper agrees to share details for the Rah-Veer 25,000 reward." },
     ],
   },
 };
@@ -172,7 +171,7 @@ export function DeskCopilotScreen({
         : role === "claim_billing" && caseDetail?.police_status === "confirmed"
           ? `Police accepted eDAR (${c?.police.edar_id ?? caseId}) — awaiting hospital discharge & final bill.`
           : role === "family_support" && c?.claim.status === "submitted"
-            ? `Hospital claim (${c.claim.claim_id}) submitted to SHA — guide the family on compensation & Rah-Veer.`
+            ? `Hospital claim (${c.claim.claim_id}) submitted to SHA — keep the family updated and guide them on compensation.`
             : null);
 
   return (

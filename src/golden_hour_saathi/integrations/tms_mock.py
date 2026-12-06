@@ -4,7 +4,7 @@ import uuid
 
 from pydantic import BaseModel
 
-from golden_hour_saathi.domain.models import AccidentCase, FunnelStage, utc_now
+from golden_hour_saathi.domain.models import AccidentCase, FunnelStage, SpendEntry, utc_now
 from golden_hour_saathi.domain.state_machine import advance_funnel_stage
 
 
@@ -27,8 +27,11 @@ class MockTMSClient:
             case.treatment.pm_rahat_tx_id = f"TX-{suffix}"
         case.treatment.registered_at = case.treatment.registered_at or now
         case.treatment.admitted_at = case.treatment.admitted_at or now
-        if initial_spend_inr > 0:
+        if initial_spend_inr > 0 and case.treatment.spend_inr == 0:
             case.treatment.spend_inr = initial_spend_inr
+            case.treatment.spend_entries.append(
+                SpendEntry(amount_inr=initial_spend_inr, at=now, description="initial package at registration")
+            )
         case.treatment.no_deposit_notified_billing = True
         advance_funnel_stage(case, FunnelStage.CASE_REGISTERED)
 
@@ -40,6 +43,10 @@ class MockTMSClient:
             hospital_name=hosp_name,
         )
 
-    def add_spend(self, case: AccidentCase, amount_inr: int) -> int:
+    def add_spend(self, case: AccidentCase, amount_inr: int, description: str = "") -> int:
+        if amount_inr > 0:
+            case.treatment.spend_entries.append(
+                SpendEntry(amount_inr=amount_inr, at=utc_now(), description=description)
+            )
         case.treatment.spend_inr = max(0, case.treatment.spend_inr + amount_inr)
         return case.treatment.spend_inr

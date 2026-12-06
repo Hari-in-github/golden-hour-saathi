@@ -115,10 +115,12 @@ async def test_full_5_step_multi_agent_flow_with_readback_gate(tmp_path: Path) -
     assert c_after_pol.stage == FunnelStage.POLICE_CONFIRMED
 
     # 5. Billing submits the claim on TMS 2.0 via read-back + "Yes"; the State Health Agency settles it
+    held = await orch.handle_turn(RoleAgent.CLAIM_BILLING, cid, "Check and submit PM-RAHAT claim", prefer_live_adk=False)
+    assert held.pending_action is None  # no documents were said to be attached: nothing is assumed
     t5 = await orch.handle_turn(
         RoleAgent.CLAIM_BILLING,
         cid,
-        "Check and submit PM-RAHAT claim",
+        "Check and submit PM-RAHAT claim; itemized bills and discharge summary attached",
         prefer_live_adk=False,
     )
     assert t5.pending_action is not None
@@ -164,6 +166,19 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
     )
     await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
 
+    # 3b. The desk records the helper who brought the patient, with the helper's consent
+    gs_turn = await orch.handle_turn(
+        RoleAgent.DESK_COPILOT,
+        cid,
+        "The helper Arjun Verma agrees to share details for the Rah-Veer 25,000 award",
+        prefer_live_adk=False,
+    )
+    assert gs_turn.pending_action is not None
+    await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
+    case_gs = await repo.get_case(cid)
+    assert case_gs is not None and case_gs.good_samaritan.status == "nominated"
+    assert case_gs.good_samaritan.bystander_name == "Arjun Verma"
+
     # 4. Police accepts AND updates patient identity + hit-and-run + Good Samaritan certificate
     pol_req = await toolkit.request_or_execute_police_decision(
         cid,
@@ -192,7 +207,7 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
     dis_turn = await orch.handle_turn(
         RoleAgent.DESK_COPILOT,
         cid,
-        "Patient is ready for discharge. Finalize discharge and bill for 63400",
+        "Patient is ready for discharge. Final bill 63400; itemized bills and discharge summary attached",
         prefer_live_adk=False,
     )
     assert dis_turn.pending_action is not None
@@ -204,8 +219,9 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
     assert case_dis is not None
     assert case_dis.treatment.discharge_ready is True
     assert case_dis.claim.claimed_inr == 63_400
-    assert case_dis.treatment.discharge_summary_text is not None
-    assert sum(i.amount_inr for i in case_dis.treatment.final_bill_items) == 63_400
+    assert case_dis.claim.itemized_bills_attached and case_dis.claim.discharge_summary_attached
+    # Nothing is written for the hospital: no discharge summary text or bill lines are made up.
+    assert case_dis.treatment.discharge_summary_text is None and case_dis.treatment.final_bill_items == []
 
     # 6. Billing submits claim -> hands off to Family Support
     clm_turn = await orch.handle_turn(RoleAgent.CLAIM_BILLING, cid, "Check and submit claim", prefer_live_adk=False)
@@ -215,7 +231,7 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
     case_end = await repo.get_case(cid)
     assert case_end is not None and case_end.claim.status == "submitted"
 
-    # 7. Family & Rah-Veer agent shares full case status, compensation & consented helper nomination
+    # 7. Family agent shares full case status and compensation
     fam_status = await orch.handle_turn(
         RoleAgent.FAMILY_SUPPORT, cid, "Please give the current status of all details", prefer_live_adk=False
     )
@@ -227,16 +243,6 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
         RoleAgent.FAMILY_SUPPORT, cid, "Family ko kya compensation milega?", prefer_live_adk=False
     )
     assert "50,000" in fam_comp.reply_text
-    gs_turn = await orch.handle_turn(
-        RoleAgent.FAMILY_SUPPORT,
-        cid,
-        "Helper agrees to share details for the Rah-Veer 25,000 reward",
-        prefer_live_adk=False,
-    )
-    assert gs_turn.pending_action is not None
-    await orch.handle_turn(RoleAgent.FAMILY_SUPPORT, cid, "Haan", prefer_live_adk=False)
-    case_fam = await repo.get_case(cid)
-    assert case_fam is not None and case_fam.good_samaritan.status == "nominated"
 
     upd_turn = await orch.handle_turn(
         RoleAgent.FAMILY_SUPPORT,
@@ -278,7 +284,9 @@ async def test_cross_role_confirmation_isolation_and_retry(tmp_path: Path) -> No
     assert any(not a.confirmed and a.actor_role == RoleAgent.BYSTANDER for a in case_after.pending_actions)
 
 
-async def test_rejected_and_transferred_excluded_from_bottlenecks(tmp_path: Path) -> None:
+async def test_rejected_is_not_a_bottleneck_and_transferred_waits_at_the_receiving_district(
+    tmp_path: Path,
+) -> None:
     from datetime import timedelta
 
     from golden_hour_saathi.domain.models import AccidentCase, PoliceRecord, utc_now
@@ -302,9 +310,9 @@ async def test_rejected_and_transferred_excluded_from_bottlenecks(tmp_path: Path
     await repo.save_case(
         AccidentCase(
             case_id="CASE-TRF-01",
-            district="Lucknow",
+            district="Barabanki",
             police=PoliceRecord(
-                station_name="Station 14",
+                station_name="Barabanki district police",
                 edar_id="EDAR-TRF-1",
                 edar_sent_at=now - timedelta(hours=22),
                 decision="transferred",
@@ -315,4 +323,6 @@ async def test_rejected_and_transferred_excluded_from_bottlenecks(tmp_path: Path
     copilot = StaffCopilot(repo)
     resp = await copilot.answer_question("Which cases in my district may time out today?", district="Lucknow")
     assert "CASE-REJ-01" not in resp.at_risk_case_ids
-    assert "CASE-TRF-01" not in resp.at_risk_case_ids
+    assert "CASE-TRF-01" not in resp.at_risk_case_ids  # it is no longer Lucknow's
+    there = await copilot.answer_question("Which cases in my district may time out today?", district="Barabanki")
+    assert "CASE-TRF-01" in there.at_risk_case_ids  # it waits, with its clock, at Barabanki's police

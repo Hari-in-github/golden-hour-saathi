@@ -19,6 +19,7 @@ from golden_hour_saathi.domain.models import (
     utc_now,
 )
 from golden_hour_saathi.domain.rules import (
+    claimable_amount,
     compute_claim_eligibility,
     compute_compensation_options,
     compute_golden_hour_status,
@@ -389,7 +390,7 @@ class CaseToolkit:
         case = await self._get_or_create_case(case_id)
         if amount_inr <= 0:
             return {"status": "needs_information", "message": "Spend amount to add must be greater than zero."}
-        new_total = self.tms.add_spend(case, amount_inr)
+        new_total = self.tms.add_spend(case, amount_inr, description.strip())
         cov = compute_treatment_coverage(
             spend_inr=new_total,
             admitted_at=case.treatment.admitted_at,
@@ -577,7 +578,9 @@ class CaseToolkit:
                 "edar_id": case.police.edar_id,
                 "station_name": case.police.station_name,
                 "officer_name": case.police.officer_name or case.police.assigned_officer,
-                "remaining_hours": police_clk.remaining_hours if police_status in ("pending", "info_requested") else None,
+                "remaining_hours": police_clk.remaining_hours
+                if police_status in ("pending", "transferred", "info_requested")
+                else None,
                 "transferred_to": case.police.transferred_to,
                 "decision_reason": case.police.decision_reason,
             },
@@ -853,6 +856,12 @@ class CaseToolkit:
             return {"status": "error", "error": "decision must be accept, reject or transfer"}
         if decision == "reject" and not reason.strip():
             return {"status": "needs_information", "message": "A rejection needs the officer's reason."}
+        if issue_good_samaritan_cert and not case.good_samaritan.bystander_name:
+            return {
+                "status": "needs_information",
+                "message": "No helper is recorded on this case yet; the hospital records the helper (with their "
+                "consent) before the police certify them.",
+            }
         if decision == "transfer":
             if not to_district.strip():
                 return {"status": "needs_information", "message": "Which district should it go to?"}
@@ -936,8 +945,15 @@ class CaseToolkit:
             case.police.decision = "transferred"
             case.police.transferred_to = params.get("to_district") or None
             if case.police.transferred_to:
+                # The request now waits at the receiving district's police, on the same window: its officer
+                # accepts or rejects it there.
                 case.district = case.police.transferred_to
-            detail = f"{params['officer_name']} sent the case to {case.police.transferred_to} district police in eDAR."
+                case.police.station_name = f"{case.police.transferred_to} district police"
+                case.police.assigned_officer = officer_for_station(case.police.station_name)
+            detail = (
+                f"{params['officer_name']} sent the case to {case.police.transferred_to} district police in eDAR; "
+                "it waits there for their decision."
+            )
         else:  # an older stored request for more information
             case.police.decision = "pending"
             detail = f"{params['officer_name']} asked for more information: {params.get('reason') or '-'}"
@@ -952,11 +968,13 @@ class CaseToolkit:
         self,
         case_id: str,
         final_bill_inr: int | None = None,
-        attach_bills: bool = True,
-        attach_discharge_summary: bool = True,
+        attach_bills: bool = False,
+        attach_discharge_summary: bool = False,
         issue_hospital_gs_cert: bool = False,
         confirm_immediately: bool = False,
     ) -> dict[str, Any]:
+        """Discharge with the final bill and the documents staff say are attached; nothing is attached or made up
+        for them. The hospital's Rah-Veer certificate is issued only when staff ask for it and a helper is recorded."""
         case = await self._get_or_create_case(case_id)
         if not case.treatment.pm_rahat_tx_id:
             return {
@@ -969,6 +987,13 @@ class CaseToolkit:
                 "status": "needs_information",
                 "message": "Provide a positive final treatment bill amount before discharge.",
             }
+        helper = case.good_samaritan.bystander_name
+        if issue_hospital_gs_cert and not helper:
+            return {
+                "status": "needs_information",
+                "message": "No helper is recorded on this case. Record the helper (with their consent) before the "
+                "hospital issues its Rah-Veer certificate.",
+            }
         params = {
             "final_bill_inr": bill,
             "attach_bills": attach_bills,
@@ -976,11 +1001,16 @@ class CaseToolkit:
             "issue_hospital_gs_cert": issue_hospital_gs_cert,
         }
         if not confirm_immediately:
+            docs = [d for d, on in (("the itemized bills", attach_bills),
+                                    ("the discharge summary", attach_discharge_summary)) if on]
+            docs_txt = (
+                f"attaching {' and '.join(docs)}" if docs
+                else "with no documents attached yet (billing needs the itemized bills and discharge summary to claim)"
+            )
+            cert_txt = f", and issue the hospital's Rah-Veer certificate for {helper}" if issue_hospital_gs_cert else ""
             readback = (
-                f"Read-back: Finalize discharge for {case.treatment.pm_rahat_tx_id} with total bill ₹{bill:,}"
-                f"{' (itemized bills attached)' if attach_bills else ''}"
-                f"{' and discharge summary attached' if attach_discharge_summary else ''}, "
-                "and hand off to billing for SHA claim submission. Say 'haan' to confirm."
+                f"Read-back: Discharge {case.treatment.pm_rahat_tx_id} with a final bill of ₹{bill:,}, {docs_txt}"
+                f"{cert_txt}; then billing can submit the claim. Say 'haan' to confirm."
             )
             pending = PendingAction(
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
@@ -1007,23 +1037,22 @@ class CaseToolkit:
         return await self._execute_discharge_and_bill(case, params)
 
     async def _execute_discharge_and_bill(self, case: AccidentCase, params: dict[str, Any]) -> dict[str, Any]:
-        bill = int(params["final_bill_inr"])
-        total, items, summary = _build_random_discharge_package(case, target_total_inr=bill)
-        case.treatment.spend_inr = total
+        total = int(params["final_bill_inr"])
+        # The final bill as staff stated it; charges above what was already recorded are recorded now.
+        if total > case.treatment.spend_inr:
+            self.tms.add_spend(case, total - case.treatment.spend_inr, "final bill at discharge")
         case.claim.claimed_inr = total
         case.treatment.discharge_ready = True
         case.treatment.discharged_at = utc_now()
-        if not case.treatment.final_bill_items:
-            case.treatment.final_bill_items = items
-        if not case.treatment.discharge_summary_text:
-            case.treatment.discharge_summary_text = summary
-        case.claim.itemized_bills_attached = bool(params.get("attach_bills", True))
-        case.claim.discharge_summary_attached = bool(params.get("attach_discharge_summary", True))
-        if case.claim.itemized_bills_attached and not case.claim.itemized_bill_id:
-            case.claim.itemized_bill_id = f"BILL-{uuid.uuid4().hex[:6].upper()}"
-        if case.claim.discharge_summary_attached and not case.claim.discharge_summary_id:
-            case.claim.discharge_summary_id = f"DSUM-{uuid.uuid4().hex[:6].upper()}"
-        if params.get("issue_hospital_gs_cert") or case.good_samaritan.bystander_name:
+        if params.get("attach_bills"):
+            case.claim.itemized_bills_attached = True
+            case.claim.itemized_bill_id = case.claim.itemized_bill_id or f"BILL-{uuid.uuid4().hex[:6].upper()}"
+        if params.get("attach_discharge_summary"):
+            case.claim.discharge_summary_attached = True
+            case.claim.discharge_summary_id = (
+                case.claim.discharge_summary_id or f"DSUM-{uuid.uuid4().hex[:6].upper()}"
+            )
+        if params.get("issue_hospital_gs_cert"):
             case.good_samaritan.hospital_certificate_id = (
                 case.good_samaritan.hospital_certificate_id or f"CERT-HOSP-{case.case_id[-4:]}"
             )
@@ -1053,22 +1082,27 @@ class CaseToolkit:
             "simulated_system": "TMS 2.0",
             "claimed_inr": total,
             "discharge_ready": True,
+            "bills_attached": case.claim.itemized_bills_attached,
+            "discharge_summary_attached": case.claim.discharge_summary_attached,
             "discharge_summary_id": case.claim.discharge_summary_id,
             "itemized_bill_id": case.claim.itemized_bill_id,
-            "discharge_summary_text": case.treatment.discharge_summary_text,
-            "final_bill_items": [i.model_dump(mode="json") for i in case.treatment.final_bill_items],
+            "hospital_certificate_id": case.good_samaritan.hospital_certificate_id,
             "handoff": handoff.model_dump(mode="json"),
         }
 
     async def generate_dummy_discharge(
         self,
         case_id: str,
-        actor_role: RoleAgent = RoleAgent.CLAIM_BILLING,
+        actor_role: RoleAgent = RoleAgent.SYSTEM,
     ) -> dict[str, Any]:
-        """Generate a randomized dummy discharge summary, itemized final bill, and attach claim docs for demo/testing."""
+        """Demo control only (a person's click on the demo button; no agent has it): sample discharge papers so the
+        claim can be shown. The bill totals the spend already recorded; with none recorded, a sample amount is
+        recorded as a charge."""
         case = await self._get_or_create_case(case_id)
-        total, items, summary = _build_random_discharge_package(case, target_total_inr=None)
-        case.treatment.spend_inr = total
+        recorded = case.treatment.spend_inr
+        total, items, summary = _build_random_discharge_package(case, target_total_inr=recorded or None)
+        if total > recorded:
+            self.tms.add_spend(case, total - recorded, "demo: sample final bill")
         case.treatment.discharge_ready = True
         case.treatment.discharged_at = utc_now()
         case.treatment.final_bill_items = items
@@ -1082,7 +1116,8 @@ class CaseToolkit:
             case,
             actor_role,
             "dummy_discharge_generated",
-            f"Generated dummy discharge summary ({case.claim.discharge_summary_id}) and itemized final bill ({case.claim.itemized_bill_id}) for ₹{total:,}.",
+            f"Demo: sample discharge summary ({case.claim.discharge_summary_id}) and itemized bill "
+            f"({case.claim.itemized_bill_id}) for ₹{total:,}.",
             confirmed=True,
             citations=["NHA SHA Claim Settlement SOP §6.1-§6.3"],
         )
@@ -1101,10 +1136,11 @@ class CaseToolkit:
         self,
         case_id: str,
         settle_immediately: bool = False,
-        attach_bills: bool = True,
-        attach_discharge_summary: bool = True,
+        attach_bills: bool = False,
+        attach_discharge_summary: bool = False,
         confirm_immediately: bool = False,
     ) -> dict[str, Any]:
+        """Billing's claim on TMS 2.0, with the documents billing says are attached (or already on the case)."""
         case = await self._get_or_create_case(case_id)
         params = {
             "settle_immediately": settle_immediately,
@@ -1127,10 +1163,11 @@ class CaseToolkit:
                     "missing": missing,
                     "message": "Not submitted. Billing has to attach: " + ", ".join(missing) + ".",
                 }
-            amt = min(case.claim.claimed_inr or case.treatment.spend_inr, 150_000)
+            amt, notes = claimable_amount(case)
+            why = f" ({' '.join(notes)})" if notes else ""
             readback = (
                 f"Read-back: Submit the PM-RAHAT claim for {case.treatment.pm_rahat_tx_id or case.case_id} "
-                f"of ₹{amt:,} on TMS 2.0, with the itemized bills and discharge summary attached, for the State "
+                f"of ₹{amt:,}{why} on TMS 2.0, with the itemized bills and discharge summary attached, for the State "
                 "Health Agency to review. Say 'haan' to submit."
             )
             pending = PendingAction(
@@ -1162,13 +1199,15 @@ class CaseToolkit:
         case: AccidentCase,
         params: dict[str, Any],
     ) -> dict[str, Any]:
-        if params.get("attach_bills", True):
+        before = (case.claim.itemized_bills_attached, case.claim.discharge_summary_attached)
+        if params.get("attach_bills"):
             case.claim.itemized_bills_attached = True
-        if params.get("attach_discharge_summary", True):
+        if params.get("attach_discharge_summary"):
             case.claim.discharge_summary_attached = True
         try:
             res = self.sha.submit_claim(case, settle_immediately=bool(params.get("settle_immediately", False)))
         except ValueError as exc:
+            case.claim.itemized_bills_attached, case.claim.discharge_summary_attached = before
             await self.repo.save_case(case)
             return {
                 "status": "needs_information",
@@ -1222,6 +1261,12 @@ class CaseToolkit:
         helper_consents: bool = False,
     ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
+        bystander_name = (bystander_name or "").strip() or (case.good_samaritan.bystander_name or "")
+        if not bystander_name:
+            return {
+                "status": "needs_information",
+                "message": "The helper's name is not known. Ask the helper (or staff) for their name.",
+            }
         params = {"bystander_name": bystander_name, "bystander_phone": bystander_phone}
         if not confirm_immediately and not helper_consents:
             # Rah-Veer guidelines: a helper who does not agree to share their details is not given the award.
@@ -1240,11 +1285,11 @@ class CaseToolkit:
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
                 case_id=case.case_id,
                 tool_name="file_good_samaritan_reward",
-                actor_role=RoleAgent.FAMILY_SUPPORT,
+                actor_role=RoleAgent.DESK_COPILOT,
                 readback_text=readback,
                 parameters=params,
             )
-            self._replace_pending(case, RoleAgent.FAMILY_SUPPORT, "file_good_samaritan_reward", pending)
+            self._replace_pending(case, RoleAgent.DESK_COPILOT, "file_good_samaritan_reward", pending)
             await self.repo.save_case(case)
             return {
                 "status": "awaiting_confirmation",
@@ -1425,7 +1470,7 @@ class CaseToolkit:
         case.good_samaritan.filed_at = utc_now()
         self._add_audit(
             case,
-            RoleAgent.FAMILY_SUPPORT,
+            RoleAgent.DESK_COPILOT,
             "file_good_samaritan_reward",
             f"Recorded {case.good_samaritan.bystander_name} as the helper and sent the details to the police for "
             "the District Magistrate's appraisal committee (₹25,000 Rah-Veer award).",

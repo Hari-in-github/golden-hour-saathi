@@ -253,25 +253,38 @@ class AgentOrchestrator:
                 pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
 
         elif role == RoleAgent.DESK_COPILOT:
-            if any(w in lower for w in ("admit", "arrived", "arrival", "pahunch")):
+            if any(w in lower for w in ("good samaritan", "rah-veer", "rahveer", "25000", "25,000", "helper")):
+                name_match = re.search(r"(?:helper|bystander)\s+(?:is|hai|name|naam)?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+                                       user_text)
+                gs_res = await self.toolkit.file_good_samaritan_reward(
+                    case_id=case.case_id,
+                    bystander_name=name_match.group(1) if name_match else "",
+                    confirm_immediately=False,
+                    helper_consents=any(w in lower for w in ("agree", "consent", "raazi", "razi", "taiyar")),
+                )
+                tool_events.append(gs_res)
+                citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
+                refreshed = await self.repo.get_case(case.case_id) or case
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = gs_res.get("readback_text") or gs_res["message"]
+            elif any(w in lower for w in ("admit", "arrived", "arrival", "pahunch")):
                 adm = await self.toolkit.mark_hospital_admitted(case.case_id)
                 tool_events.append(adm)
                 reply = (
                     f"Admission recorded ({adm['elapsed_minutes']} min post-crash; status: {adm['status']})."
                 )
-            elif any(w in lower for w in ("dummy discharge", "generate discharge", "random summary", "sample discharge")):
-                gen = await self.toolkit.generate_dummy_discharge(case.case_id, actor_role=role)
-                tool_events.append(gen)
-                citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
-                reply = (
-                    f"Generated dummy discharge summary ({gen['discharge_summary_id']}) and itemized final bill "
-                    f"({gen['itemized_bill_id']}) for ₹{gen['final_bill_inr']:,}."
-                )
             elif any(w in lower for w in ("discharge", "final bill", "finalize")):
                 bill_match = re.search(r"(\d[\d,]{2,})", user_text)
                 bill_amt = int(bill_match.group(1).replace(",", "")) if bill_match else None
                 req = await self.toolkit.request_or_execute_discharge_and_bill(
-                    case.case_id, final_bill_inr=bill_amt, confirm_immediately=False
+                    case.case_id,
+                    final_bill_inr=bill_amt,
+                    attach_bills=bool(re.search(r"itemi[sz]ed|bills? attached", lower)),
+                    attach_discharge_summary="discharge summary" in lower,
+                    confirm_immediately=False,
                 )
                 tool_events.append(req)
                 citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
@@ -354,14 +367,20 @@ class AgentOrchestrator:
             clk_res = await self.toolkit.check_police_clock(case.case_id)
             tool_events.append(clk_res)
             citations.append("TMS 2.0 – eDAR SOP §5.1-§5.4")
+            district_match = re.search(
+                r"(?:to|ko)\s+([A-Z][a-z]+)\b|\b([A-Z][a-z]+)\s+(?:ki hai|district|police ko)", user_text
+            )
             decision = (
                 "reject" if any(w in lower for w in ("reject", "nahi tha", "not a road"))
+                else "transfer" if any(w in lower for w in ("transfer", "bhej do", "another district", "dusre district"))
                 else "accept" if any(w in lower for w in ("accept", "confirm", "verify"))
                 else None
             )
             if decision is not None:
+                to_district = (district_match.group(1) or district_match.group(2)) if district_match else ""
                 req = await self.toolkit.request_or_execute_police_decision(
                     case_id=case.case_id, decision=decision, reason=user_text if decision == "reject" else "",
+                    to_district=to_district if decision == "transfer" else "",
                 )
                 tool_events.append(req)
                 refreshed = await self.repo.get_case(case.case_id) or case
@@ -378,15 +397,7 @@ class AgentOrchestrator:
                 )
 
         elif role == RoleAgent.CLAIM_BILLING:
-            if any(w in lower for w in ("dummy", "generate", "random", "sample discharge")):
-                gen = await self.toolkit.generate_dummy_discharge(case.case_id, actor_role=role)
-                tool_events.append(gen)
-                citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
-                reply = (
-                    f"Generated dummy discharge summary ({gen['discharge_summary_id']}) and itemized final bill "
-                    f"({gen['itemized_bill_id']}) for ₹{gen['final_bill_inr']:,}. Ready to check and submit on TMS 2.0."
-                )
-            elif any(w in lower for w in ("limit", "cap", "cover", "spend")):
+            if any(w in lower for w in ("limit", "cap", "cover", "spend")):
                 lim = await self.toolkit.check_treatment_limits(case.case_id)
                 tool_events.append(lim)
                 citations.append("PM-RAHAT Cashless Treatment Scheme Guidelines §4.2 (₹1.5 lakh / 7-day cap)")
@@ -401,6 +412,8 @@ class AgentOrchestrator:
                 citations.extend(elig["citations"])
                 req = await self.toolkit.request_or_execute_submit_claim(
                     case_id=case.case_id,
+                    attach_bills=bool(re.search(r"itemi[sz]ed|bills? attached", lower)),
+                    attach_discharge_summary="discharge summary" in lower,
                     confirm_immediately=False,
                 )
                 tool_events.append(req)
@@ -412,22 +425,7 @@ class AgentOrchestrator:
                 reply = req.get("readback_text") or req.get("message", "")
 
         else:  # RoleAgent.FAMILY_SUPPORT
-            if any(w in lower for w in ("good samaritan", "rah-veer", "rahveer", "reward", "25000", "25,000", "bystander", "helper")):
-                gs_res = await self.toolkit.file_good_samaritan_reward(
-                    case_id=case.case_id,
-                    bystander_name=case.good_samaritan.bystander_name or "Arjun Verma",
-                    confirm_immediately=False,
-                    helper_consents=any(w in lower for w in ("agree", "consent", "raazi", "razi", "taiyar", "yes")),
-                )
-                tool_events.append(gs_res)
-                citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
-                refreshed = await self.repo.get_case(case.case_id) or case
-                pending_action = next(
-                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
-                    None,
-                )
-                reply = gs_res.get("readback_text") or gs_res["message"]
-            elif re.search(
+            if re.search(
                 r"\b(naam|patient\s+name|name|phone|mobile|gender|age|umar|saal|male|female|pmjay|pm-jay|insurance|identify|personal\s+details?|update\s+patient)\b",
                 lower,
             ):

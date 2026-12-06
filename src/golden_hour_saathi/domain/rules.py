@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
@@ -249,6 +249,41 @@ def compute_sha_clock(
     )
 
 
+def spend_given_by(case: AccidentCase, cutoff: datetime) -> int:
+    """Treatment charges recorded on TMS at or before the cut-off.
+
+    Cases stored before charges carried their time hold one total: it was set at registration, so it counts
+    from then."""
+    entries = case.treatment.spend_entries
+    if not entries:
+        start = case.treatment.registered_at or case.police.edar_sent_at
+        return case.treatment.spend_inr if start is not None and start <= cutoff else 0
+    return sum(e.amount_inr for e in entries if e.at <= cutoff)
+
+
+def claimable_amount(case: AccidentCase) -> tuple[int, list[str]]:
+    """What the claim may ask for, with why it is less than the bill: after a police timeout or a rejection of a
+    life-threatening case, cover ended, so only treatment given before the cut-off counts; and the ₹1.5 lakh cap."""
+    notes: list[str] = []
+    amount = case.claim.claimed_inr or case.treatment.spend_inr
+    police_status = derive_police_status(case)
+    cutoff: datetime | None = None
+    if police_status == "timed_out" and case.police.edar_sent_at is not None:
+        cutoff = case.police.edar_sent_at + timedelta(hours=case.police.confirmation_window_hours)
+    elif police_status == "rejected" and case.treatment.life_threatening:
+        cutoff = case.police.decided_at
+    if cutoff is not None:
+        before = spend_given_by(case, cutoff)
+        if before < amount:
+            notes.append(
+                f"₹{amount - before:,} of treatment was given after cover ended and is not claimed under PM-RAHAT."
+            )
+        amount = min(amount, before)
+    if amount > PM_RAHAT_CAP_INR:
+        notes.append(f"Claimed amount ₹{amount:,} exceeds PM-RAHAT cap; reimbursable capped at ₹{PM_RAHAT_CAP_INR:,}.")
+    return min(max(0, amount), PM_RAHAT_CAP_INR), notes
+
+
 def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
     missing: list[str] = []
     warnings: list[str] = []
@@ -259,14 +294,18 @@ def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
     if case.hospital is None or not case.hospital.is_pm_rahat_designated:
         missing.append("PM-RAHAT designated / empanelled hospital confirmation")
 
+    # After a timeout or a rejection, cover ends: only treatment given before the cut-off is payable (see
+    # claimable_amount), and the claim goes to authorised financial review (PM-RAHAT guidelines).
     if police_status == "timed_out":
         warnings.append(
-            "Police eDAR window timed out; eligible stabilisation / life-threatening treatment already given stays reimbursable."
+            "The police eDAR window timed out: cover ended at the deadline. Only treatment given before it is "
+            "claimed, and the claim goes to authorised financial review."
         )
     elif police_status == "rejected":
         if case.treatment.life_threatening:
             warnings.append(
-                "Police rejected road-accident status; qualifying life-threatening treatment given before rejection is protected for financial review."
+                "Police rejected it as not a road accident: only the life-threatening treatment given before "
+                "their decision is claimed, and the claim goes to authorised financial review."
             )
         else:
             missing.append("Police eDAR confirmation (rejected non-life-threatening case goes to authorised financial review)")
@@ -278,15 +317,10 @@ def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
     if not case.claim.discharge_summary_attached:
         missing.append("Clinical / discharge summary")
 
-    raw_amount = case.claim.claimed_inr or case.treatment.spend_inr
-    if raw_amount <= 0:
+    reimbursable, notes = claimable_amount(case)
+    warnings.extend(notes)
+    if reimbursable <= 0:
         missing.append("Positive treatment bill amount")
-
-    reimbursable = min(max(0, raw_amount), PM_RAHAT_CAP_INR)
-    if raw_amount > PM_RAHAT_CAP_INR:
-        warnings.append(
-            f"Claimed amount ₹{raw_amount:,} exceeds PM-RAHAT cap; reimbursable capped at ₹{PM_RAHAT_CAP_INR:,}."
-        )
 
     return ClaimEligibilityResult(
         eligible=len(missing) == 0,
@@ -303,11 +337,13 @@ def compute_claim_eligibility(case: AccidentCase) -> ClaimEligibilityResult:
 def derive_police_status(case: AccidentCase, now: datetime | None = None) -> str:
     """not_requested | pending | confirmed | rejected | transferred | timed_out (clock ran out, no decision).
 
+    transferred: sent on to another district's police, where it waits for their decision on the same window.
+
     A timeout is not a rejection: treatment already given in the window stays reimbursable, while a
     rejection goes to authorised financial review. Both stop further PM-RAHAT coverage.
     """
     police = case.police
-    if police.decision in ("confirmed", "rejected", "transferred"):
+    if police.decision in ("confirmed", "rejected"):
         return police.decision
     if police.confirmed_at is not None:
         return "confirmed"
@@ -316,7 +352,7 @@ def derive_police_status(case: AccidentCase, now: datetime | None = None) -> str
     clock = compute_police_clock(police.edar_sent_at, police.confirmation_window_hours, None, now)
     if clock.is_expired:
         return "timed_out"
-    return "pending"
+    return "transferred" if police.decision == "transferred" else "pending"
 
 
 def compute_compensation_options(

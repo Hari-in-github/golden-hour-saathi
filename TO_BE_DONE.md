@@ -20,7 +20,7 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
 ## 2. Hospital (`desk_copilot`) → Police (`police_caller`)
 
 - [x] **Expose real treatment spend & discharge updates (while preserving `initial_spend_inr=18_400` default for initial package)**
-  - **Resolved:** Added `add_treatment_spend` and `finalize_discharge_and_bill` tools, ADK/live bindings, and UI prompts/status display.
+  - **Resolved:** Added `add_treatment_spend` and `finalize_discharge_and_bill` tools, ADK/live bindings, and UI prompts/status display. Discharge records the final bill and only the documents staff say are attached; no agent can generate discharge papers (the sample papers are a demo button).
 
 - [x] **Guard `register_patient_on_tms` against duplicate registration**
   - **Resolved:** `request_or_execute_open_pm_rahat_and_edar` returns `already_registered` when `pm_rahat_tx_id` is already set.
@@ -36,10 +36,10 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
 ## 3. Police (`police_caller`) → Transfer, Rejection & Timeout
 
 - [x] **Handle district `transfer` without dead-ending the case or keeping false bottleneck alerts**
-  - **Resolved:** `transferred` updates `case.district` and is excluded (along with `rejected`) from `StaffCopilot` and `compute_district_funnel` pending bottleneck alerts.
+  - **Resolved:** a transfer moves the request to the receiving district's police (district, station, officer), where it waits on the same window and counts in that district's bottleneck alerts until their officer decides; `rejected` is excluded.
 
 - [x] **Allow eligible pre-timeout / pre-decision stabilization claims on `timed_out` and `rejected` cases**
-  - **Resolved:** `compute_claim_eligibility` permits pre-timeout / qualifying life-threatening pre-rejection claims with appropriate warnings.
+  - **Resolved:** charges are recorded with their time (`spend_entries`); after a timeout only treatment given before the police deadline is claimed, after a rejection of a life-threatening case only what came before the decision (`claimable_amount`), and both go to authorised financial review.
 
 ---
 
@@ -49,7 +49,7 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
   - **Resolved:** `confirm_pending_action` validates and keeps `target.confirmed = False` on `needs_information`/`not_allowed`/`error`; `_execute_submit_claim` catches `ValueError` cleanly.
 
 - [x] **Expose `get_family_compensation_guidance` to the `FAMILY_SUPPORT` live voice agent**
-  - **Resolved:** Split `claim_family` into `CLAIM_BILLING` and `FAMILY_SUPPORT` and bound `get_family_compensation_guidance` to `FAMILY_SUPPORT` live tools.
+  - **Resolved:** Split `claim_family` into `CLAIM_BILLING` and `FAMILY_SUPPORT` and bound `get_family_compensation_guidance` to `FAMILY_SUPPORT` live tools. The Rah-Veer helper is recorded by the hospital desk (with consent, never a made-up name); the police certify only a recorded helper.
 
 ---
 

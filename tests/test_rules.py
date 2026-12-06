@@ -153,6 +153,42 @@ def test_claim_eligibility_requires_edar_and_caps_at_150k() -> None:
     assert any("rejected" in w.lower() for w in res_rej.warnings)
 
 
+
+def test_after_a_timeout_only_treatment_before_the_deadline_is_claimed() -> None:
+    from golden_hour_saathi.domain.models import SpendEntry
+
+    now = utc_now()
+    sent = now - timedelta(hours=30)  # the 24 h window ended 6 h ago
+    case = AccidentCase(
+        case_id="C9",
+        hospital=HospitalInfo(
+            hospital_id="H1", name="City Hospital", district="Lucknow", city="Lucknow", address="NH-44",
+            lat=26.8, lng=80.9, is_pm_rahat_designated=True,
+        ),
+        treatment=TreatmentLedger(
+            pm_rahat_tx_id="TX-9",
+            spend_inr=100_000,
+            spend_entries=[
+                SpendEntry(amount_inr=40_000, at=sent + timedelta(hours=1)),
+                SpendEntry(amount_inr=60_000, at=now - timedelta(hours=2)),  # after cover ended
+            ],
+        ),
+        police=PoliceRecord(edar_id="E9", edar_sent_at=sent),
+        claim=ClaimPack(claimed_inr=100_000, itemized_bills_attached=True, discharge_summary_attached=True),
+    )
+    res = compute_claim_eligibility(case)
+    assert res.eligible is True and res.reimbursable_inr == 40_000
+    assert any("60,000" in w for w in res.warnings)
+    assert any("financial review" in w for w in res.warnings)
+
+    # A life-threatening case the police reject: only what came before their decision.
+    case.police.edar_sent_at = now - timedelta(hours=10)
+    case.police.decision, case.police.decided_at = "rejected", now - timedelta(hours=5)
+    case.treatment.life_threatening = True
+    case.treatment.spend_entries[0].at = now - timedelta(hours=9)
+    res_rej = compute_claim_eligibility(case)
+    assert res_rej.eligible is True and res_rej.reimbursable_inr == 40_000
+
 def test_sha_clock_and_compensation_and_good_samaritan() -> None:
     sub = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     sha = compute_sha_clock(sub, now=sub + timedelta(days=9, hours=12))

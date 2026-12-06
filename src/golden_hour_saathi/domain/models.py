@@ -92,6 +92,15 @@ class PoliceRecord(BaseModel):
     escalated_at: datetime | None = None
 
 
+class SpendEntry(BaseModel):
+    """One treatment charge recorded on TMS, with when it was recorded: what was given before the police deadline
+    (or decision) is what stays payable when the police time out or reject the case."""
+
+    amount_inr: int
+    at: datetime
+    description: str = ""
+
+
 class BillLineItem(BaseModel):
     item_name: str
     category: str
@@ -114,6 +123,7 @@ class TreatmentLedger(BaseModel):
     handed_off_to_doctor: bool = False
     doctor_name: str | None = None
     handover_plan: str | None = None
+    spend_entries: list[SpendEntry] = Field(default_factory=list)
     discharge_ready: bool = False
     discharged_at: datetime | None = None
     discharge_summary_text: str | None = None

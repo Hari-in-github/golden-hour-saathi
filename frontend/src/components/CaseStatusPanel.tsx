@@ -115,7 +115,7 @@ function TreatmentCard({
           <span className="pill green">Discharged · final bill {inr(c.claim.claimed_inr || detail.treatment_coverage.spend_inr)}</span>
         ) : onGenerateDummyDischarge ? (
           <button className="btn sm" onClick={onGenerateDummyDischarge}>
-            <Sparkles size={13} /> Dummy discharge &amp; bill
+            <Sparkles size={13} /> Demo: sample discharge papers
           </button>
         ) : (
           <span className="muted">In treatment</span>
@@ -263,7 +263,7 @@ function ClaimCard({
       {onGenerateDummyDischarge && (
         <Row label="Demo discharge">
           <button className="btn sm" onClick={onGenerateDummyDischarge}>
-            <Sparkles size={13} /> {c.treatment.discharge_ready ? "Regenerate dummy discharge & summary" : "Generate dummy discharge & summary"}
+            <Sparkles size={13} /> {c.treatment.discharge_ready ? "Demo: new sample discharge papers" : "Demo: sample discharge papers"}
           </button>
         </Row>
       )}
@@ -464,7 +464,7 @@ function DemoControls({
 }
 
 /** The case as one role needs it: the desk sees the patient and treatment, the police call sees what the officer
- *  is told and the deadline, billing sees the claim & discharge summary, and family sees compensation & Rah-Veer. */
+ *  is told and the deadline, billing sees the claim & discharge summary, and family sees the status and compensation. */
 export function CaseStatusPanel({
   detail,
   role,

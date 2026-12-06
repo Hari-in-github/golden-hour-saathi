@@ -82,20 +82,19 @@ def get_agent_registry() -> list[AgentCard]:
         ),
         AgentCard(
             agent_id="saathi-family-support",
-            name="Family Status & Rah-Veer Agent",
+            name="Family Status Agent",
             role=RoleAgent.FAMILY_SUPPORT,
             description=(
                 "Informs accident victims' families in their own language of the current status of all case details "
                 "(patient, hospital, treatment cover, police eDAR, claim), updates patient identity and personal "
                 "details after 'haan', explains hit-and-run (₹2L/₹50k) or MACT compensation vs zero-deposit hospital "
-                "cover, and records consented helpers for the ₹25,000 Rah-Veer award."
+                "cover."
             ),
             languages=["hi", "ta", "hi-en", "bho", "en"],
             capabilities=[
                 "case_status_briefing",
                 "patient_identity_update",
                 "hit_and_run_mact",
-                "rahveer_award_route",
                 "family_language_guidance",
             ],
         ),

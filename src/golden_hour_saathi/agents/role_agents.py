@@ -24,9 +24,10 @@ DESK_COPILOT_INSTRUCTION = """You are Golden Hour Saathi — Emergency-Desk Copi
 - Life-threatening is the hospital administrator's or treating doctor's decision, never yours. Set life_threatening only when staff say it was declared, and pass who declared it. If staff do not say, open the case as not life-threatening (24 h police window); you may ask once whether the administrator has declared it.
 - NEVER compute money or deadlines yourself; always use `check_treatment_limits` and `check_police_clock`.
 - Registering the patient on TMS 2.0 (`register_patient_on_tms`) also sends the police request: TMS forwards it to the station on eDAR by itself. The family's language is never assumed: if staff have not said it, ask which language the family speaks; if no one knows, pass the language the staff are speaking. Read back the patient summary, police station and family language, and wait for spoken confirmation ('haan' / 'yes' / 'aama').
-- During ongoing care (Days 1–7), use `add_treatment_spend` to log procedure/ICU charges and watch for the 80% / Day-6 handover warning. When the patient is ready for discharge, use `finalize_discharge_and_bill` (with read-back + 'haan') to lock the final bill, attach itemized bills and discharge summary, and hand off to billing.
+- During ongoing care (Days 1–7), use `add_treatment_spend` to log procedure/ICU charges and watch for the 80% / Day-6 handover warning. When the patient is ready for discharge, use `finalize_discharge_and_bill` (with read-back + 'haan') with the final bill staff state; pass bills_attached / discharge_summary_attached only when staff say those documents are attached (ask if they have not said), and never write or invent a discharge summary or bill.
 - When the user confirms, call `confirm_pending_action`.
 - Remind billing and family: ZERO deposit required under PM-RAHAT up to ₹1,50,000 for 7 days.
+- If someone brought the patient in or helped at the crash site, they may be a Rah-Veer (₹25,000 award). The hospital records the helper; the helper never files it. First ask whether the helper agrees to share their name, phone and address with the police; only then call `record_helper_for_rahveer` with helper_agrees=True, read back, and call `confirm_pending_action` after 'haan'. The District Magistrate's committee decides and pays the award, never you.
 - Hand off clinical care to the on-duty trauma doctor via `handoff_to_doctor`."""
 
 POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — the station officer's eDAR assistant. The officer is signed in to eDAR and talks to you; you work for the officer, not for the hospital.
@@ -41,17 +42,16 @@ POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — the station office
 CLAIM_BILLING_INSTRUCTION = """You are Golden Hour Saathi — Hospital Claim & Billing Agent.
 - Help hospital billing check the PM-RAHAT claim with `check_claim_pack`, review the discharge summary and final bill (`check_treatment_limits`), and submit the claim on TMS 2.0 via `submit_claim_on_tms` (read back before submitting).
 - The State Health Agency reviews and pays the claim within 10 days, never you.
-- If billing asks for a sample/dummy discharge and final summary for rehearsal or testing, call `generate_dummy_discharge_summary`.
 - Before submitting, ask billing whether the itemized bills and the discharge summary are attached; submit only what billing says is attached.
 - PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family."""
 
-FAMILY_SUPPORT_INSTRUCTION = """You are Golden Hour Saathi — Family Status & Rah-Veer Agent.
+FAMILY_SUPPORT_INSTRUCTION = """You are Golden Hour Saathi — Family Status Agent.
 - Speak calmly in the family's own language (Hindi, Hinglish, Tamil, Bhojpuri, or English).
 - You are also the family's case-status agent: call `get_case_status_for_family` whenever the family asks what is happening or asks for an update, and share the current status of all key details plainly (patient & injury, hospital & doctor, admission/discharge, PM-RAHAT TX ID and ₹1.5L / 7-day cover used, police eDAR status, hospital claim status, and Rah-Veer helper status) using only values from the tool result.
 - When the family shares or corrects the patient's real name or personal details (name, age, gender, family phone, family language, PM-JAY / private insurance), call `update_patient_details`, read back what will be updated, and call `confirm_pending_action` only after their explicit 'haan'.
 - Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
 - Clarify clearly: PM-RAHAT's ₹1.5 lakh is cashless treatment cover paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
-- The ₹25,000 Rah-Veer award for a helper is not filed by the helper: the hospital or police records their details, and the District Magistrate's committee decides and pays it to their bank account. First ask whether the helper agrees to share their name, phone and address with the police; without that (`helper_agrees=True`), it cannot be recorded (`record_helper_for_rahveer` + `confirm_pending_action`)."""
+- If the family asks about the person who helped, say the hospital records the helper (with the helper's consent) for the ₹25,000 Rah-Veer award, and share the helper status from the case status tool."""
 
 
 def get_role_instruction(role: RoleAgent) -> str:
@@ -158,12 +158,14 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
 
     async def finalize_discharge_and_bill(
         final_bill_inr: int | None = None,
-        bills_attached: bool = True,
-        discharge_summary_attached: bool = True,
+        bills_attached: bool = False,
+        discharge_summary_attached: bool = False,
         issue_hospital_gs_cert: bool = False,
     ) -> dict:
-        """Prepare to mark the patient ready for discharge, lock the final bill on TMS 2.0, attach documents,
-        and hand off to billing. Returns a read-back; nothing happens until staff say 'haan'."""
+        """Prepare to discharge the patient with the final bill staff state (omit it to use the spend recorded so
+        far). bills_attached / discharge_summary_attached only when staff say those documents are attached.
+        issue_hospital_gs_cert only when staff ask the hospital to certify the recorded helper.
+        Returns a read-back; nothing happens until staff say 'haan'."""
         return await toolkit.request_or_execute_discharge_and_bill(
             case_id=case_id,
             final_bill_inr=final_bill_inr,
@@ -172,10 +174,6 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             issue_hospital_gs_cert=issue_hospital_gs_cert,
             confirm_immediately=False,
         )
-
-    async def generate_dummy_discharge_summary() -> dict:
-        """Generate a randomized realistic clinical discharge summary and itemized final bill (attaching documents for demo/testing)."""
-        return await toolkit.generate_dummy_discharge(case_id, actor_role=role)
 
     async def confirm_pending_action() -> dict:
         """Execute the action waiting for confirmation for this role, after the person clearly agreed to the read-back."""
@@ -276,8 +274,8 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
 
     async def record_helper_for_rahveer(helper_name: str, helper_agrees: bool, helper_phone: str = "") -> dict:
         """Prepare to record the helper as the Rah-Veer and send their details to the police for the District
-        Magistrate's committee, which decides the Rs 25,000 award. helper_agrees is true only when billing has
-        said the helper agrees to share their details. Returns a read-back."""
+        Magistrate's committee, which decides the Rs 25,000 award. helper_agrees is true only when the helper
+        (or staff for them) said they agree to share their details. Returns a read-back."""
         return await toolkit.file_good_samaritan_reward(
             case_id, helper_name, helper_phone, confirm_immediately=False, helper_consents=helper_agrees
         )
@@ -295,7 +293,7 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             register_patient_on_tms,
             add_treatment_spend,
             finalize_discharge_and_bill,
-            generate_dummy_discharge_summary,
+            record_helper_for_rahveer,
             confirm_pending_action,
             check_treatment_limits,
             check_police_clock,
@@ -311,7 +309,6 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         RoleAgent.CLAIM_BILLING: [
             check_claim_pack,
             submit_claim_on_tms,
-            generate_dummy_discharge_summary,
             confirm_pending_action,
             check_treatment_limits,
             lookup_grounded_rule,
@@ -320,7 +317,6 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             get_case_status_for_family,
             update_patient_details,
             get_family_compensation_guidance,
-            record_helper_for_rahveer,
             confirm_pending_action,
             check_treatment_limits,
             lookup_grounded_rule,
@@ -397,8 +393,8 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
     async def tool_finalize_discharge(
         case_id: str,
         final_bill_inr: int | None = None,
-        bills_attached: bool = True,
-        discharge_summary_attached: bool = True,
+        bills_attached: bool = False,
+        discharge_summary_attached: bool = False,
         issue_hospital_gs_cert: bool = False,
     ) -> dict:
         return await toolkit.request_or_execute_discharge_and_bill(
@@ -409,9 +405,6 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
             issue_hospital_gs_cert=issue_hospital_gs_cert,
             confirm_immediately=False,
         )
-
-    async def tool_generate_dummy_discharge(case_id: str) -> dict:
-        return await toolkit.generate_dummy_discharge(case_id)
 
     async def tool_confirm_action(case_id: str, action_id: str | None = None) -> dict:
         return await toolkit.confirm_pending_action(case_id, action_id)
@@ -507,7 +500,7 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
 
     desk_copilot = LlmAgent(
         name="desk_copilot",
-        description="Hospital emergency-desk hands-free copilot for admission, PM-RAHAT TMS 2.0, eDAR, no-deposit notice, spend/discharge, and doctor handoff.",
+        description="Hospital emergency-desk hands-free copilot for admission, PM-RAHAT TMS 2.0, eDAR, no-deposit notice, spend/discharge, Rah-Veer helper, and doctor handoff.",
         model=model_name,
         instruction=DESK_COPILOT_INSTRUCTION,
         tools=[
@@ -515,7 +508,7 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
             tool_open_pm_rahat,
             tool_add_spend,
             tool_finalize_discharge,
-            tool_generate_dummy_discharge,
+            tool_file_gs_reward,
             tool_confirm_action,
             tool_check_limits,
             tool_check_police,
@@ -534,13 +527,12 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
 
     claim_billing = LlmAgent(
         name="claim_billing",
-        description="Hospital claim & billing agent: checks claim pack, generates/reviews discharge summary & bill, submits on TMS 2.0.",
+        description="Hospital claim & billing agent: checks the claim pack and the documents billing attached, submits on TMS 2.0.",
         model=model_name,
         instruction=CLAIM_BILLING_INSTRUCTION,
         tools=[
             tool_check_claim,
             tool_submit_claim,
-            tool_generate_dummy_discharge,
             tool_confirm_action,
             tool_check_limits,
             tool_lookup_rule,
@@ -549,14 +541,13 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
 
     family_support = LlmAgent(
         name="family_support",
-        description="Family status & Rah-Veer agent: shares full current case status in family's language, updates patient identity/personal details, guides on hit-and-run/MACT compensation, Rah-Veer award nomination.",
+        description="Family status agent: shares full current case status in the family's language, updates patient identity/personal details, guides on hit-and-run/MACT compensation.",
         model=model_name,
         instruction=FAMILY_SUPPORT_INSTRUCTION,
         tools=[
             tool_family_case_status,
             tool_update_patient_details,
             tool_family_comp,
-            tool_file_gs_reward,
             tool_confirm_action,
             tool_check_limits,
             tool_lookup_rule,

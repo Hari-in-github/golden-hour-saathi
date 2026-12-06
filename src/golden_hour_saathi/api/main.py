@@ -239,11 +239,19 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
         now = utc_now()
         if req.police_hours_elapsed is not None:
-            case.police.edar_sent_at = now - timedelta(hours=req.police_hours_elapsed)
+            new_sent = now - timedelta(hours=req.police_hours_elapsed)
+            # Time passes for the whole case, not only the police request: charges and registration move with it,
+            # so what was given before the police deadline stays before it.
+            shift = (case.police.edar_sent_at or now) - new_sent
+            case.police.edar_sent_at = new_sent
+            if case.treatment.registered_at is not None:
+                case.treatment.registered_at -= shift
+            for entry in case.treatment.spend_entries:
+                entry.at -= shift
         if req.treatment_days_elapsed is not None:
             case.treatment.admitted_at = now - timedelta(days=req.treatment_days_elapsed)
         if req.add_spend_inr > 0:
-            case.treatment.spend_inr += req.add_spend_inr
+            orchestrator.toolkit.tms.add_spend(case, req.add_spend_inr, "demo: spend added")
         await repo.save_case(case)
         await _notify_dashboard(case_id)
         return _build_case_detail(case)

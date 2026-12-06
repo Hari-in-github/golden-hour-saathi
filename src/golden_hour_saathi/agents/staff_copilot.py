@@ -39,7 +39,7 @@ class StaffCopilot:
         near_cap_cases: list[tuple[str, int, int]] = []
 
         for case in cases:
-            if case.police.edar_sent_at is not None and derive_police_status(case) in ("pending", "timed_out"):
+            if case.police.edar_sent_at is not None and derive_police_status(case) in ("pending", "transferred", "timed_out"):
                 clk = compute_police_clock(
                     case.police.edar_sent_at,
                     case.police.confirmation_window_hours,

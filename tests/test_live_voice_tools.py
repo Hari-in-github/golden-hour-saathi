@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import struct
+from datetime import timedelta
 from pathlib import Path
 
 from golden_hour_saathi.agents.role_agents import build_live_tools
@@ -178,15 +179,19 @@ async def test_claim_goes_only_with_documents_and_helper_only_with_consent(tmp_p
     toolkit = CaseToolkit(repo)
     claim_tools = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.CLAIM_BILLING, "CASE-C1")}
     family_tools = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.FAMILY_SUPPORT, "CASE-C1")}
+    desk_tools = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, "CASE-C1")}
 
     assert "submit_claim_on_tms" in claim_tools
-    assert "generate_dummy_discharge_summary" in claim_tools
     assert "record_helper_for_rahveer" not in claim_tools
     assert "get_case_status_for_family" in family_tools
     assert "update_patient_details" in family_tools
     assert "get_family_compensation_guidance" in family_tools
-    assert "record_helper_for_rahveer" in family_tools
+    assert "record_helper_for_rahveer" not in family_tools  # the helper is not family: the hospital records them
+    assert "record_helper_for_rahveer" in desk_tools
     assert "submit_claim_on_tms" not in family_tools
+    for role in RoleAgent:  # no agent can make up discharge papers
+        names = {f.__name__ for f in build_live_tools(toolkit, role, "CASE-C1")}
+        assert not any("dummy" in n for n in names)
 
     fam_status = await family_tools["get_case_status_for_family"]()
     assert fam_status["case_id"] == "CASE-C1"
@@ -215,25 +220,81 @@ async def test_claim_goes_only_with_documents_and_helper_only_with_consent(tmp_p
     ready = await claim_tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=True)
     assert ready["status"] == "awaiting_confirmation" and "attached" in ready["readback_text"]
 
-    asked = await family_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=False)
+    asked = await desk_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=False)
     assert asked["status"] == "needs_information"
-    agreed = await family_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=True)
+    nameless = await desk_tools["record_helper_for_rahveer"](helper_name="", helper_agrees=True)
+    assert nameless["status"] == "needs_information"  # no helper name is made up
+    agreed = await desk_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=True)
     assert agreed["status"] == "awaiting_confirmation"
 
 
-async def test_dummy_discharge_and_final_summary_generator(tmp_path: Path) -> None:
+async def test_discharge_records_what_staff_state_and_nothing_else(tmp_path: Path) -> None:
     repo = SQLiteCaseRepository(tmp_path / "d.db")
     await repo.init()
-    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.CLAIM_BILLING, "CASE-D1")}
-    gen = await tools["generate_dummy_discharge_summary"]()
-    assert gen["status"] == "generated"
-    assert gen["final_bill_inr"] > 0
-    assert sum(i["amount_inr"] for i in gen["final_bill_items"]) == gen["final_bill_inr"]
-    assert "DISCHARGE SUMMARY" in gen["discharge_summary_text"]
+    toolkit = CaseToolkit(repo)
+    desk = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, "CASE-D1")}
+    await desk["register_patient_on_tms"](patient_name="Ravi", family_language="hindi")
+    await desk["confirm_pending_action"]()
+    await desk["add_treatment_spend"](amount_inr=30_000, description="ICU")
 
+    no_helper = await desk["finalize_discharge_and_bill"](issue_hospital_gs_cert=True)
+    assert no_helper["status"] == "needs_information"  # no helper is recorded to certify
+
+    plain = await desk["finalize_discharge_and_bill"](final_bill_inr=60_000)
+    assert "no documents attached" in plain["readback_text"]
+    done = await desk["confirm_pending_action"]()
+    assert done["status"] == "executed" and done["bills_attached"] is False
     case = await repo.get_case("CASE-D1")
     assert case is not None
-    assert case.treatment.discharge_ready is True
-    assert case.claim.itemized_bills_attached is True
-    assert case.claim.discharge_summary_attached is True
-    assert case.claim.claimed_inr == gen["final_bill_inr"]
+    assert case.claim.claimed_inr == 60_000 and case.treatment.spend_inr == 60_000
+    assert not case.claim.itemized_bills_attached and not case.claim.discharge_summary_attached
+    assert case.treatment.discharge_summary_text is None and case.treatment.final_bill_items == []
+    assert case.good_samaritan.hospital_certificate_id is None
+    assert [e.amount_inr for e in case.treatment.spend_entries] == [18_400, 30_000, 11_600]
+
+
+async def test_demo_discharge_papers_keep_the_recorded_spend(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "demo.db")
+    await repo.init()
+    toolkit = CaseToolkit(repo)
+    desk = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, "CASE-D2")}
+    await desk["register_patient_on_tms"](patient_name="Ravi", family_language="hindi")
+    await desk["confirm_pending_action"]()
+
+    gen = await toolkit.generate_dummy_discharge("CASE-D2")  # the demo button, a person's click
+    assert gen["final_bill_inr"] == 18_400  # the bill totals what was recorded; no new figure
+    assert sum(i["amount_inr"] for i in gen["final_bill_items"]) == 18_400
+    case = await repo.get_case("CASE-D2")
+    assert case is not None and case.treatment.spend_inr == 18_400
+    assert case.claim.itemized_bills_attached and case.claim.discharge_summary_attached
+    assert case.audit_log[-1].actor_role == RoleAgent.SYSTEM
+
+
+async def test_transferred_request_waits_at_the_receiving_district(tmp_path: Path) -> None:
+    from golden_hour_saathi.domain.rules import derive_police_status
+
+    repo = SQLiteCaseRepository(tmp_path / "trf.db")
+    await repo.init()
+    toolkit = CaseToolkit(repo)
+    desk = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.DESK_COPILOT, "CASE-T9")}
+    await desk["register_patient_on_tms"](patient_name="Ravi", family_language="hindi")
+    await desk["confirm_pending_action"]()
+    police = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.POLICE_CALLER, "CASE-T9")}
+    await police["record_police_decision"](decision="transfer", to_district="Barabanki")
+    await police["confirm_pending_action"]()
+
+    case = await repo.get_case("CASE-T9")
+    assert case is not None and case.district == "Barabanki"
+    assert case.police.station_name == "Barabanki district police"
+    assert derive_police_status(case) == "transferred"
+    case.police.edar_sent_at -= timedelta(hours=30)  # its window runs on there
+    assert derive_police_status(case) == "timed_out"
+    case.police.edar_sent_at += timedelta(hours=30)
+    await repo.save_case(case)
+
+    # Barabanki's officer decides it.
+    await police["record_police_decision"](decision="accept")
+    done = await police["confirm_pending_action"]()
+    assert done["status"] == "executed"
+    case = await repo.get_case("CASE-T9")
+    assert case is not None and derive_police_status(case) == "confirmed"

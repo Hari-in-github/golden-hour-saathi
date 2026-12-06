@@ -79,9 +79,9 @@ def compute_district_funnel(
             claim_settled += 1
             total_secured += case.claim.approved_inr or min(case.claim.claimed_inr, case.treatment.cap_inr)
 
-        # Bottleneck detection on pending or timed-out police confirmations (exclude rejected/transferred)
+        # Police requests still waiting (here or at the district they were sent to) or timed out; decided ones are not.
         police_status = derive_police_status(case, now_dt)
-        if case.police.edar_sent_at is not None and police_status in ("pending", "timed_out"):
+        if case.police.edar_sent_at is not None and police_status in ("pending", "transferred", "timed_out"):
             clk = compute_police_clock(
                 case.police.edar_sent_at,
                 case.police.confirmation_window_hours,
