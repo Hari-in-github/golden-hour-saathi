@@ -86,13 +86,11 @@ async def run_evaluation() -> int:
             "steps_passed": passed_steps,
             "steps_total": total_steps,
             "step_completion_pct": round((passed_steps / max(1, total_steps)) * 100.0, 1),
+            # This script checks the rule-based flows offline; voice latency and cost come only from
+            # real Gemini Live turns (eval/live_e2e.py or the app), so they stay empty here.
+            "live_voice_turns": summary.live_turns,
             "p50_latency_ms": summary.p50_latency_ms,
             "p95_latency_ms": summary.p95_latency_ms,
-            "under_1s_rate_pct": summary.under_1s_rate_pct,
-            "languages_covered": summary.languages_covered,
-            "avg_cost_per_case_inr": summary.avg_cost_per_case_inr,
-            "total_secured_inr": summary.total_secured_inr,
-            "roi_multiple": summary.roi_multiple,
             "failures": failures,
         }
         if hasattr(sys.stdout, "reconfigure"):

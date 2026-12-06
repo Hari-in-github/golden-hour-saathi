@@ -106,7 +106,7 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
         cases = await repo.list_cases(district=district)
         metrics = await repo.list_voice_metrics()
         funnel = compute_district_funnel(cases, district=district)
-        telemetry = compute_telemetry_summary(metrics, cases)
+        telemetry = compute_telemetry_summary(metrics, cases, settings.live_audio_cost_per_min_inr)
         summaries = [
             {
                 "case_id": c.case_id,

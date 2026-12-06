@@ -17,6 +17,9 @@ class VoiceTurnMetric(BaseModel):
     audio_minutes: float = 0.0
     cost_inr: float = 0.0
     task_completed: bool = True
+    # gemini_live: a live voice turn with measured reply latency; gemini_live_untimed: a live turn
+    # without new speech to time; text: typed REST or simulator turns (never counted as voice).
+    source: str = "text"
     timestamp: datetime = Field(default_factory=utc_now)
 
 

@@ -82,3 +82,22 @@ async def test_police_rejection_is_recorded_not_confirmed(tmp_path: Path) -> Non
     assert case.police.decision == "rejected" and case.police.confirmed_at is None
     status = await police["check_police_clock"]()
     assert status["police_status"] == "rejected"
+
+
+def test_telemetry_counts_only_real_live_turns() -> None:
+    from golden_hour_saathi.storage.repository import VoiceTurnMetric
+    from golden_hour_saathi.voice.metrics import compute_telemetry_summary
+
+    def m(i: int, source: str, latency: float, case: str = "C1") -> VoiceTurnMetric:
+        return VoiceTurnMetric(metric_id=f"M{i}", case_id=case, role="desk_copilot", language="hi-en",
+                               latency_ms=latency, audio_minutes=0.5, cost_inr=0.7, source=source)
+
+    empty = compute_telemetry_summary([m(1, "text", 0.0)], [], 1.4)
+    assert empty.live_turns == 0 and empty.p50_latency_ms is None and empty.avg_cost_per_live_case_inr is None
+
+    summary = compute_telemetry_summary(
+        [m(1, "text", 0.0), m(2, "gemini_live", 1200.0), m(3, "gemini_live", 2000.0),
+         m(4, "gemini_live_untimed", 0.0, "C2")], [], 1.4)
+    assert summary.live_turns == 3 and summary.timed_turns == 2
+    assert summary.p50_latency_ms == 1600.0  # the 0 ms typed turn and the untimed turn are not in it
+    assert summary.live_cases == 2 and summary.avg_cost_per_live_case_inr == 1.05

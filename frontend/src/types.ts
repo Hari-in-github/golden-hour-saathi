@@ -217,15 +217,16 @@ export interface DistrictFunnelStats {
 }
 
 export interface TelemetrySummary {
-  total_turns: number;
-  p50_latency_ms: number;
-  p95_latency_ms: number;
-  under_1s_rate_pct: number;
-  task_completion_rate_pct: number;
-  languages_covered: string[];
-  avg_cost_per_case_inr: number;
-  total_secured_inr: number;
-  roi_multiple: number;
+  live_turns: number;
+  timed_turns: number;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  languages_heard: string[];
+  live_cases: number;
+  live_audio_minutes: number;
+  live_cost_inr: number;
+  avg_cost_per_live_case_inr: number | null;
+  cost_rate_inr_per_min: number;
 }
 
 export interface DashboardCaseSummary {

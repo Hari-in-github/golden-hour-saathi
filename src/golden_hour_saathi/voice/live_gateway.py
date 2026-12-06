@@ -339,6 +339,7 @@ class LiveVoiceGateway:
                 role=role.value,
                 language=_detect_language(turn.user_text).value,
                 latency_ms=turn.latency_ms or 0.0,
+                source="gemini_live" if turn.latency_ms is not None else "gemini_live_untimed",
                 audio_minutes=round(minutes, 4),
                 cost_inr=round(minutes * self.settings.live_audio_cost_per_min_inr, 4),
             )

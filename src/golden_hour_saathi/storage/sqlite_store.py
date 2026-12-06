@@ -63,6 +63,11 @@ class SQLiteCaseRepository(CaseRepository):
                 );
                 """
             )
+            # Databases created before metrics carried their source: add the column (old rows = text).
+            async with conn.execute("PRAGMA table_info(voice_metrics)") as cursor:
+                columns = {r["name"] for r in await cursor.fetchall()}
+            if "source" not in columns:
+                await conn.execute("ALTER TABLE voice_metrics ADD COLUMN source TEXT NOT NULL DEFAULT 'text'")
             await conn.commit()
         finally:
             await conn.close()
@@ -179,8 +184,8 @@ class SQLiteCaseRepository(CaseRepository):
             await conn.execute(
                 """
                 INSERT OR REPLACE INTO voice_metrics
-                (metric_id, case_id, role, language, latency_ms, audio_minutes, cost_inr, task_completed, timestamp)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (metric_id, case_id, role, language, latency_ms, audio_minutes, cost_inr, task_completed, timestamp, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     metric.metric_id,
@@ -192,6 +197,7 @@ class SQLiteCaseRepository(CaseRepository):
                     metric.cost_inr,
                     1 if metric.task_completed else 0,
                     metric.timestamp.isoformat(),
+                    metric.source,
                 ),
             )
             await conn.commit()
@@ -220,6 +226,7 @@ class SQLiteCaseRepository(CaseRepository):
                         cost_inr=r["cost_inr"],
                         task_completed=bool(r["task_completed"]),
                         timestamp=json.loads(f'"{r["timestamp"]}"'),
+                        source=r["source"],
                     )
                     for r in rows
                 ]

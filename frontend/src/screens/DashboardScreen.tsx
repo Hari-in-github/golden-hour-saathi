@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertCircle, BarChart3, MessageSquareCode, Sparkles } from "lucide-react";
 import { api } from "../api";
+import { languageName } from "../components/caseStatus";
 import type { DashboardOverviewResponse, StaffCopilotResponse } from "../types";
 
 interface Props {
@@ -13,6 +14,8 @@ const PRESET_QUESTIONS = [
   "Which cases are near the ₹1.5L / Day-7 cap?",
   "Show district funnel summary and rupees secured",
 ];
+
+const seconds = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);
 
 export function DashboardScreen({ overview, onSelectCase }: Props) {
   const [question, setQuestion] = useState(PRESET_QUESTIONS[0]);
@@ -55,8 +58,8 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
               Every case from crash to compensation · sample district data for the demo
             </span>
           </div>
-          <span className="pill green">
-            Secured: ₹{(funnel?.total_secured_inr ?? 0).toLocaleString("en-IN")}
+          <span className="pill green" title="Treatment cover in use across the district's cases (sample data)">
+            Cover in use: ₹{(funnel?.total_secured_inr ?? 0).toLocaleString("en-IN")}
           </span>
         </div>
 
@@ -137,35 +140,48 @@ export function DashboardScreen({ overview, onSelectCase }: Props) {
           )}
         </div>
 
-        {/* Live Telemetry & Unit Economics */}
+        {/* Measured on real Gemini Live turns only */}
         <div className="card">
           <div className="card-title">
-            <h3>Prototype Telemetry &amp; Unit Economics</h3>
-            <span className="pill green">ROI {telemetry?.roi_multiple ?? 0}x</span>
+            <h3>Live voice performance</h3>
+            <span className={`pill ${telemetry && telemetry.live_turns > 0 ? "green" : ""}`}>
+              {telemetry && telemetry.live_turns > 0 ? `${telemetry.live_turns} live ${telemetry.live_turns === 1 ? "turn" : "turns"}` : "No live calls yet"}
+            </span>
+          </div>
+          {telemetry && telemetry.timed_turns > 0 ? (
+            <>
+              <div className="kv-row">
+                <span className="kv-label">Reply time, median / slowest 5%</span>
+                <strong>
+                  {seconds(telemetry.p50_latency_ms)} / {seconds(telemetry.p95_latency_ms)}
+                </strong>
+              </div>
+              <div className="kv-row">
+                <span className="kv-label">Measured replies</span>
+                <strong>{telemetry.timed_turns}</strong>
+              </div>
+            </>
+          ) : (
+            <p className="hint">
+              Reply time appears here after the first real Gemini Live turn. Sample data and the offline simulator are
+              never counted.
+            </p>
+          )}
+          <div className="kv-row">
+            <span className="kv-label">Languages heard</span>
+            <strong>{telemetry && telemetry.languages_heard.length > 0 ? telemetry.languages_heard.map(languageName).join(", ") : "—"}</strong>
           </div>
           <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Response Latency (p50 / p95)</span>
+            <span className="kv-label">Gemini audio cost per case</span>
             <strong>
-              {telemetry?.p50_latency_ms ?? 0} ms / {telemetry?.p95_latency_ms ?? 0} ms (
-              {telemetry?.under_1s_rate_pct ?? 100}% &lt; 1s)
+              {telemetry?.avg_cost_per_live_case_inr != null ? `₹${telemetry.avg_cost_per_live_case_inr.toFixed(2)}` : "—"}
             </strong>
           </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Task Completion Rate</span>
-            <strong>{telemetry?.task_completion_rate_pct ?? 100}%</strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Languages Covered</span>
-            <strong>{(telemetry?.languages_covered ?? ["hi", "ta", "hi-en"]).join(", ")}</strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Avg AI Cost per Case</span>
-            <strong>₹{telemetry?.avg_cost_per_case_inr ?? 0}</strong>
-          </div>
-          <div className="kv-row">
-            <span style={{ color: "var(--muted)" }}>Total Cover / Claims Secured</span>
-            <strong>₹{(telemetry?.total_secured_inr ?? 0).toLocaleString("en-IN")}</strong>
-          </div>
+          <p className="hint">
+            Reply time runs from when the speaker stops (or a typed line is sent) to the agent's first sound, including
+            tool calls. Cost is an
+            estimate: audio minutes × ₹{telemetry?.cost_rate_inr_per_min ?? 0}/min (set in config).
+          </p>
         </div>
       </div>
 
