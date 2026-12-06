@@ -35,7 +35,13 @@ export function journeySteps(detail: CaseDetailResponse | null) {
   const policeState: StepState =
     police === "confirmed" ? "done" : police === "rejected" || police === "timed_out" ? "problem" : c?.treatment.pm_rahat_tx_id ? "active" : "waiting";
   const claimState: StepState =
-    c?.claim.status === "settled" ? "done" : police === "confirmed" ? "active" : "waiting";
+    c?.claim.status === "settled" ? "done" : police === "confirmed" || c?.treatment.discharge_ready ? "active" : "waiting";
+  const familyState: StepState =
+    c?.good_samaritan.status === "nominated"
+      ? "done"
+      : c?.treatment.pm_rahat_tx_id || police === "confirmed" || c?.claim.status === "submitted" || c?.claim.status === "settled"
+        ? "active"
+        : "waiting";
   return [
     {
       id: "bystander" as const,
@@ -62,16 +68,29 @@ export function journeySteps(detail: CaseDetailResponse | null) {
     },
     {
       id: "claim" as const,
-      title: "Claim & family",
+      title: "Hospital claim",
       state: claimState,
       note:
         c?.claim.status === "settled"
           ? "Hospital paid"
           : c?.claim.status === "submitted"
-            ? "Claim with the State Health Agency"
-            : c?.claim.status && c.claim.status !== "not_started"
-              ? `Claim ${c.claim.status}`
-              : "After discharge",
+            ? "With State Health Agency"
+            : c?.treatment.discharge_ready
+              ? "Discharge & bill ready"
+              : c?.claim.status && c.claim.status !== "not_started"
+                ? `Claim ${c.claim.status}`
+                : "After discharge",
+    },
+    {
+      id: "family" as const,
+      title: "Family & Rah-Veer",
+      state: familyState,
+      note:
+        c?.good_samaritan.status === "nominated"
+          ? "Rah-Veer nominated"
+          : c?.patient.is_hit_and_run
+            ? "Hit-and-run ₹2L / ₹50k"
+            : "MACT & Rah-Veer",
     },
   ];
 }
@@ -98,16 +117,21 @@ const ACTION_LABEL: Record<string, string> = {
   police_transferred: "Officer sent it to another district",
   escalate_police_verification: "Escalated to the senior police officer",
   readback_requested_submit_claim: "Read back the claim before submitting",
+  dummy_discharge_generated: "Generated dummy discharge summary & itemized bill",
   submit_sha_claim: "Claim submitted on TMS 2.0",
   claim_settled_by_sha: "State Health Agency settled the claim",
   file_good_samaritan_reward: "Helper's details sent to police for the award",
+  readback_requested_update_patient_details: "Read back the patient's updated details",
+  update_patient_details: "Updated patient's name and personal details",
 };
 
 const AGENT_NAME: Record<string, string> = {
   bystander: "roadside",
   desk_copilot: "hospital desk",
   police_caller: "officer's eDAR assistant",
-  claim_family: "claim & family",
+  claim_billing: "claim & billing",
+  family_support: "family & Rah-Veer",
+  claim_family: "claim & billing",
 };
 
 /** A case-log entry in words staff understand; an unknown one is still readable, never a code name. */

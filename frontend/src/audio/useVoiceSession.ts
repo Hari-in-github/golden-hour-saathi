@@ -1,6 +1,59 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { plainAction } from "../components/details";
 import type { AccidentCase, LanguageCode, PendingAction, RoleAgent, TranscriptItem } from "../types";
+
+type TranscriptCache = Record<string, TranscriptItem[]>;
+
+const EMPTY_TRANSCRIPTS: TranscriptItem[] = [];
+
+interface TranscriptCacheContextValue {
+  cache: TranscriptCache;
+  updateTranscripts: (
+    key: string,
+    updater: TranscriptItem[] | ((prev: TranscriptItem[]) => TranscriptItem[])
+  ) => void;
+  clearTranscripts: (key?: string) => void;
+}
+
+const TranscriptCacheContext = createContext<TranscriptCacheContextValue | null>(null);
+
+export function TranscriptCacheProvider({ children }: { children: React.ReactNode }) {
+  const [cache, setCache] = useState<TranscriptCache>({});
+
+  const updateTranscripts = useCallback(
+    (key: string, updater: TranscriptItem[] | ((prev: TranscriptItem[]) => TranscriptItem[])) => {
+      setCache((prev) => {
+        const current = prev[key] ?? EMPTY_TRANSCRIPTS;
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { ...prev, [key]: next };
+      });
+    },
+    []
+  );
+
+  const clearTranscripts = useCallback((key?: string) => {
+    if (key) {
+      setCache((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    } else {
+      setCache({});
+    }
+  }, []);
+
+  return createElement(
+    TranscriptCacheContext.Provider,
+    { value: { cache, updateTranscripts, clearTranscripts } },
+    children
+  );
+}
+
+export function useTranscriptCache() {
+  return useContext(TranscriptCacheContext);
+}
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -27,7 +80,8 @@ const CONFIRMER: Record<RoleAgent, string> = {
   bystander: "The caller",
   desk_copilot: "Staff",
   police_caller: "The officer",
-  claim_family: "Billing",
+  claim_billing: "Billing",
+  family_support: "Family",
   staff_copilot: "Staff",
   system: "Staff",
 };
@@ -35,6 +89,8 @@ const CONFIRMER: Record<RoleAgent, string> = {
 export type VoiceMode = "connecting" | "reconnecting" | "gemini_live" | "simulator" | "error";
 
 export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: (c: AccidentCase) => void) {
+  const cacheCtx = useContext(TranscriptCacheContext);
+  const cacheKey = `${caseId}::${role}`;
   const [status, setStatus] = useState<"connecting" | "ready" | "closed">("connecting");
   const [mode, setMode] = useState<VoiceMode>("connecting");
   const [modeDetail, setModeDetail] = useState<string>("");
@@ -42,9 +98,34 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
   const [speaking, setSpeaking] = useState(false);
   const [level, setLevel] = useState(0);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
-  const [transcripts, setTranscripts] = useState<TranscriptItem[]>([]);
+  const [localTranscripts, setLocalTranscripts] = useState<TranscriptItem[]>([]);
+  const transcripts = cacheCtx ? (cacheCtx.cache[cacheKey] ?? EMPTY_TRANSCRIPTS) : localTranscripts;
+  const updateCacheTranscripts = cacheCtx?.updateTranscripts;
+  const setTranscripts = useCallback(
+    (updater: TranscriptItem[] | ((prev: TranscriptItem[]) => TranscriptItem[])) => {
+      if (updateCacheTranscripts) {
+        updateCacheTranscripts(cacheKey, updater);
+      } else {
+        setLocalTranscripts(updater);
+      }
+    },
+    [cacheKey, updateCacheTranscripts]
+  );
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [lastHandoff, setLastHandoff] = useState<string | null>(null);
+
+  useEffect(() => {
+    let latest: number | null = null;
+    for (let i = transcripts.length - 1; i >= 0; i -= 1) {
+      if (transcripts[i].latencyMs != null) {
+        latest = transcripts[i].latencyMs!;
+        break;
+      }
+    }
+    setLastLatencyMs(latest);
+    setLastHandoff(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
@@ -105,8 +186,11 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
     const wsUrl = `${proto}//${window.location.host}/ws/voice/${role}/${encodeURIComponent(caseId)}`;
     setStatus("connecting");
     setMode("connecting");
-    setTranscripts([]);
+    if (!updateCacheTranscripts) {
+      setLocalTranscripts([]);
+    }
     setPendingAction(null);
+    replySourcesRef.current = [];
 
     // The call survives a dropped connection: the page reopens it and keeps the transcript.
     let disposed = false;
@@ -132,7 +216,23 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
         const m = (msg.mode as VoiceMode) ?? "simulator";
         setMode(m);
         setModeDetail(m === "gemini_live" ? String(msg.model ?? "") : String(msg.reason ?? ""));
-        if (m === "simulator") addSystem("Offline simulator: scripted replies, not Gemini", { detail: String(msg.reason ?? "") });
+        if (m === "simulator") {
+          const simText = "Offline simulator: scripted replies, not Gemini";
+          setTranscripts((prev) =>
+            prev.some((t) => t.speaker === "system" && t.text === simText)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: `${Date.now()}-${Math.random()}`,
+                    speaker: "system",
+                    text: simText,
+                    timestamp: new Date().toLocaleTimeString(),
+                    detail: String(msg.reason ?? ""),
+                  },
+                ]
+          );
+        }
       } else if (type === "session_reconnecting") {
         // Gemini ended its connection; the server opens the next one on the same conversation.
         stopPlayback();
@@ -140,7 +240,22 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       } else if (type === "session_error") {
         setMode("error");
         setModeDetail(String(msg.message ?? ""));
-        if (attempts === 0) addSystem(`Voice agent unavailable: ${msg.message ?? ""}`);
+        if (attempts === 0) {
+          const errText = `Voice agent unavailable: ${msg.message ?? ""}`;
+          setTranscripts((prev) =>
+            prev[prev.length - 1]?.text === errText
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: `${Date.now()}-${Math.random()}`,
+                    speaker: "system",
+                    text: errText,
+                    timestamp: new Date().toLocaleTimeString(),
+                  },
+                ]
+          );
+        }
         attempts = MAX_ATTEMPTS; // the server said why: do not keep retrying
       } else if (type === "latency") {
         setLastLatencyMs(msg.latency_ms as number);
@@ -297,7 +412,7 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       ws.close();
       wsRef.current = null;
     };
-  }, [role, caseId, playPcm24k, stopPlayback]);
+  }, [role, caseId, playPcm24k, stopPlayback, setTranscripts, updateCacheTranscripts]);
 
   const sendText = useCallback((text: string, language?: LanguageCode) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;

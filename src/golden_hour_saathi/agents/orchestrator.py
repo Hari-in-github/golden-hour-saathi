@@ -259,6 +259,14 @@ class AgentOrchestrator:
                 reply = (
                     f"Admission recorded ({adm['elapsed_minutes']} min post-crash; status: {adm['status']})."
                 )
+            elif any(w in lower for w in ("dummy discharge", "generate discharge", "random summary", "sample discharge")):
+                gen = await self.toolkit.generate_dummy_discharge(case.case_id, actor_role=role)
+                tool_events.append(gen)
+                citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
+                reply = (
+                    f"Generated dummy discharge summary ({gen['discharge_summary_id']}) and itemized final bill "
+                    f"({gen['itemized_bill_id']}) for ₹{gen['final_bill_inr']:,}."
+                )
             elif any(w in lower for w in ("discharge", "final bill", "finalize")):
                 bill_match = re.search(r"(\d[\d,]{2,})", user_text)
                 bill_amt = int(bill_match.group(1).replace(",", "")) if bill_match else None
@@ -369,25 +377,23 @@ class AgentOrchestrator:
                     "You can accept it, reject it with a reason, or send it to another district."
                 )
 
-        else:  # RoleAgent.CLAIM_FAMILY
-            if any(w in lower for w in ("good samaritan", "reward", "25000", "25,000", "bystander")):
-                gs_res = await self.toolkit.file_good_samaritan_reward(
-                    case_id=case.case_id,
-                    bystander_name=case.good_samaritan.bystander_name or "Arjun Verma",
-                    confirm_immediately=False,
-                    helper_consents=any(w in lower for w in ("agree", "consent", "raazi", "razi", "taiyar")),
+        elif role == RoleAgent.CLAIM_BILLING:
+            if any(w in lower for w in ("dummy", "generate", "random", "sample discharge")):
+                gen = await self.toolkit.generate_dummy_discharge(case.case_id, actor_role=role)
+                tool_events.append(gen)
+                citations.append("NHA SHA Claim Settlement SOP §6.1-§6.3")
+                reply = (
+                    f"Generated dummy discharge summary ({gen['discharge_summary_id']}) and itemized final bill "
+                    f"({gen['itemized_bill_id']}) for ₹{gen['final_bill_inr']:,}. Ready to check and submit on TMS 2.0."
                 )
-                tool_events.append(gs_res)
-                citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
-                refreshed = await self.repo.get_case(case.case_id) or case
-                pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
-                reply = gs_res.get("readback_text") or gs_res["message"]
-            elif any(w in lower for w in ("hit", "mact", "compensation", "family", "muawza")):
-                comp = await self.toolkit.get_family_compensation_guidance(case.case_id)
-                tool_events.append(comp)
-                route = comp["routes"][0]
-                citations.extend(route["citations"])
-                reply = f"{route['description']} Required: {', '.join(route['required_documents'])}. {route['deadline_note']}"
+            elif any(w in lower for w in ("limit", "cap", "cover", "spend")):
+                lim = await self.toolkit.check_treatment_limits(case.case_id)
+                tool_events.append(lim)
+                citations.append("PM-RAHAT Cashless Treatment Scheme Guidelines §4.2 (₹1.5 lakh / 7-day cap)")
+                reply = (
+                    f"PM-RAHAT hospital cover: ₹{lim['spend_inr']:,} used of ₹{lim['cap_inr']:,} "
+                    f"(₹{lim['remaining_inr']:,} left, Day {lim['day_of_treatment']} of 7)."
+                )
             else:
                 chk = await self.toolkit.check_claim_pack(case.case_id)
                 tool_events.append(chk)
@@ -399,8 +405,135 @@ class AgentOrchestrator:
                 )
                 tool_events.append(req)
                 refreshed = await self.repo.get_case(case.case_id) or case
-                pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
-                reply = req["readback_text"]
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = req.get("readback_text") or req.get("message", "")
+
+        else:  # RoleAgent.FAMILY_SUPPORT
+            if any(w in lower for w in ("good samaritan", "rah-veer", "rahveer", "reward", "25000", "25,000", "bystander", "helper")):
+                gs_res = await self.toolkit.file_good_samaritan_reward(
+                    case_id=case.case_id,
+                    bystander_name=case.good_samaritan.bystander_name or "Arjun Verma",
+                    confirm_immediately=False,
+                    helper_consents=any(w in lower for w in ("agree", "consent", "raazi", "razi", "taiyar", "yes")),
+                )
+                tool_events.append(gs_res)
+                citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
+                refreshed = await self.repo.get_case(case.case_id) or case
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = gs_res.get("readback_text") or gs_res["message"]
+            elif re.search(
+                r"\b(naam|patient\s+name|name|phone|mobile|gender|age|umar|saal|male|female|pmjay|pm-jay|insurance|identify|personal\s+details?|update\s+patient)\b",
+                lower,
+            ):
+                name_match = re.search(
+                    r"(?:patient\s+name|naam|name)\s+(?:is|hai|:)?\s*([A-Za-z]+(?:\s+[A-Za-z]+){0,2})",
+                    user_text,
+                    re.IGNORECASE,
+                )
+                extracted_name = None
+                if name_match:
+                    raw_nm = re.split(
+                        r"\b(?:hai|is|age|umar|gender|male|female|phone|mobile|family|update|kar|ko)\b",
+                        name_match.group(1),
+                        maxsplit=1,
+                        flags=re.IGNORECASE,
+                    )[0].strip(" ,.-")
+                    if raw_nm:
+                        extracted_name = raw_nm
+                age_match = re.search(
+                    r"(?:age|umar)\s*(?:is|hai|:)?\s*(\d{1,3})\b|\b(\d{1,3})\s*(?:yrs?|years?|saal)\b",
+                    user_text,
+                    re.IGNORECASE,
+                )
+                extracted_age = int(age_match.group(1) or age_match.group(2)) if age_match else None
+                gender_val = (
+                    "female"
+                    if re.search(r"\b(female|woman|mahila|aurat|girl)\b", lower)
+                    else "male"
+                    if re.search(r"\b(male|man|aadmi|boy)\b", lower)
+                    else None
+                )
+                phone_match = re.search(r"(\+?\d[\d\s-]{8,14}\d)", user_text)
+                extracted_phone = re.sub(r"\s+", "", phone_match.group(1)) if phone_match else None
+                fam_lang = None
+                for w in ("tamil", "hindi", "hinglish", "bhojpuri", "english"):
+                    if re.search(rf"\b{w}\b", lower):
+                        fam_lang = w
+                        break
+                has_pmjay = True if re.search(r"\b(pmjay|pm-jay|ayushman)\b", lower) else None
+                has_priv = True if "private insurance" in lower else None
+                upd = await self.toolkit.request_or_execute_update_patient_details(
+                    case_id=case.case_id,
+                    patient_name=extracted_name,
+                    age=extracted_age,
+                    gender=gender_val,
+                    family_phone=extracted_phone,
+                    family_language=fam_lang,
+                    has_pmjay=has_pmjay,
+                    has_private_insurance=has_priv,
+                    confirm_immediately=False,
+                )
+                tool_events.append(upd)
+                refreshed = await self.repo.get_case(case.case_id) or case
+                pending_action = next(
+                    (a for a in reversed(refreshed.pending_actions) if not a.confirmed and a.actor_role == role),
+                    None,
+                )
+                reply = upd.get("readback_text") or upd.get("message", "")
+            elif any(
+                w in lower
+                for w in (
+                    "status",
+                    "update",
+                    "haal",
+                    "kya hua",
+                    "stage",
+                    "summary",
+                    "progress",
+                    "case detail",
+                    "all detail",
+                    "current detail",
+                )
+            ):
+                st = await self.toolkit.get_family_case_status(case.case_id)
+                tool_events.append(st)
+                citations.extend(st["citations"])
+                p = st["patient"]
+                h = st["hospital"]
+                t = st["treatment"]
+                pol = st["police"]
+                clm = st["claim"]
+                gs = st["good_samaritan_rahveer"]
+                hosp_txt = h["name"] or "not assigned yet"
+                admit_txt = "admitted" if h["admitted"] else "not admitted yet"
+                doc_txt = f"under {t['doctor_name']}" if t["doctor_handed_off"] and t["doctor_name"] else "awaiting doctor handoff"
+                disch_txt = "discharge ready" if t["discharge_ready"] else "in treatment"
+                pol_txt = f"{pol['status']}" + (f" ({pol['edar_id']})" if pol["edar_id"] else "")
+                clm_txt = f"{clm['status']}" + (f" ({clm['claim_id']})" if clm["claim_id"] else "")
+                gs_txt = f"{gs['helper_name']} ({gs['status']})" if gs["helper_name"] else gs["status"]
+                reply = (
+                    f"Case {st['case_id']} ({st['stage']}): Patient {p['name']}"
+                    f"{' — ' + p['injury_summary'] if p['injury_summary'] else ''}. "
+                    f"Hospital: {hosp_txt} ({admit_txt}, {doc_txt}, {disch_txt}). "
+                    f"PM-RAHAT: {t['pm_rahat_tx_id'] or 'not opened yet'}, ₹{t['spend_inr']:,} of ₹{t['cap_inr']:,} used (Day {t['day_of_treatment']} of 7, zero deposit). "
+                    f"Police eDAR: {pol_txt}. Hospital claim: {clm_txt}. Rah-Veer helper: {gs_txt}."
+                )
+            else:
+                severity = "death" if any(w in lower for w in ("death", "died", "maut", "fatal")) else "grievous_injury"
+                comp = await self.toolkit.get_family_compensation_guidance(case.case_id, outcome_severity=severity)
+                tool_events.append(comp)
+                route = comp["routes"][0]
+                citations.extend(route["citations"])
+                note = ""
+                if any(w in lower for w in ("1.5", "lakh", "account", "cash", "paisa", "paise")):
+                    note = "PM-RAHAT's ₹1.5 lakh is cashless hospital treatment cover, never cash to the family. "
+                reply = f"{note}{route['description']} Required: {', '.join(route['required_documents'])}. {route['deadline_note']}"
 
         return AgentTurnResult(
             case_id=case.case_id,

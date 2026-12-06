@@ -43,13 +43,13 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
 
 ---
 
-## 4. Claim & Family (`claim_family`)
+## 4. Claim & Family (`claim_billing`, `family_support`)
 
 - [x] **Validate full claim eligibility before the read-back confirmation gate**
   - **Resolved:** `confirm_pending_action` validates and keeps `target.confirmed = False` on `needs_information`/`not_allowed`/`error`; `_execute_submit_claim` catches `ValueError` cleanly.
 
-- [x] **Expose `get_family_compensation_guidance` to the `CLAIM_FAMILY` live voice agent**
-  - **Resolved:** Added to `CLAIM_FAMILY` live tools.
+- [x] **Expose `get_family_compensation_guidance` to the `FAMILY_SUPPORT` live voice agent**
+  - **Resolved:** Split `claim_family` into `CLAIM_BILLING` and `FAMILY_SUPPORT` and bound `get_family_compensation_guidance` to `FAMILY_SUPPORT` live tools.
 
 ---
 
@@ -61,9 +61,8 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
 - [x] **Stop over-eager affirmative regex interception in `AgentOrchestrator.handle_turn`**
   - **Resolved:** `_is_pure_confirmation` ignores utterances containing correction/question markers (`but`, `par`, `lekin`, `?`, etc.).
 
-- [ ] **Prevent same-turn self-confirmation in Gemini Live tool execution**
-  - **Where:** `src/golden_hour_saathi/voice/live_gateway.py` (lines 284–286)
-  - **Remaining:** Guard `run_tool` so `confirm_pending_action` cannot be executed in the exact same model response batch as the tool that just created the `PendingAction`.
+- [x] **Prevent same-turn self-confirmation in Gemini Live tool execution**
+  - **Resolved:** `LiveVoiceGateway._pump_live_session` tracks `pending_created_this_turn` (and `model_spoke_since_pending`) across `run_tool`, blocking `confirm_pending_action` with `not_allowed` in the same batch or before the read-back completes / the user responds; covered in `tests/test_api_and_ws.py`.
 
 ---
 
@@ -81,6 +80,5 @@ Tracked faults across the **Bystander → Hospital → Police → Claim** flow, 
 - [x] **Complete ADK text-turn metadata (`citations`, `tool_events`, `handoff`) and remove unused `genai.Client`**
   - **Resolved:** `AgentOrchestrator._run_adk_turn` / `handle_turn` now extracts citations, tool events, and A2A handoffs from newly recorded audit events.
 
-- [ ] **Preserve transcripts across tab switches**
-  - **Where:** `frontend/src/App.tsx`, `frontend/src/audio/useVoiceSession.ts`
-  - **Remaining:** Keep per-role/per-case transcript cache in parent state or context if cross-tab transcript persistence during a live session is desired.
+- [x] **Preserve transcripts across tab switches**
+  - **Resolved:** Added `TranscriptCacheProvider` (keyed by `${caseId}::${role}`) in `frontend/src/audio/useVoiceSession.ts` and wrapped `AppContent` in `frontend/src/App.tsx` (clearing cache on demo reset), preserving per-role/per-case transcripts and avoiding duplicate simulator/error banners across tab switches.

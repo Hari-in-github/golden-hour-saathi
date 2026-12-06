@@ -54,6 +54,15 @@ const PLAIN: Record<string, (status: string | null) => string> = {
       : s === "needs_information"
         ? "Needs to know who declared it life-threatening"
         : "Registered on TMS 2.0",
+  get_case_status_for_family: () => "Checked the current status of all case details for the family",
+  update_patient_details: (s) =>
+    s === "awaiting_confirmation"
+      ? "Read back the patient's details: waiting for haan"
+      : s === "needs_information"
+        ? "Needs patient details to update"
+        : "Updated patient's name and personal details",
+  get_family_compensation_guidance: () => "Checked family compensation routes",
+  generate_dummy_discharge_summary: () => "Generated dummy discharge summary and itemized bill",
   get_edar_request: () => "Read the request in eDAR",
   submit_claim_on_tms: (s) =>
     s === "awaiting_confirmation"

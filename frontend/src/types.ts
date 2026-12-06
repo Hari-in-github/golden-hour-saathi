@@ -2,7 +2,8 @@ export type RoleAgent =
   | "bystander"
   | "desk_copilot"
   | "police_caller"
-  | "claim_family"
+  | "claim_billing"
+  | "family_support"
   | "staff_copilot"
   | "system";
 
@@ -63,6 +64,12 @@ export interface PoliceRecord {
   decided_at: string | null;
 }
 
+export interface BillLineItem {
+  item_name: string;
+  category: string;
+  amount_inr: number;
+}
+
 export interface TreatmentLedger {
   pm_rahat_tx_id: string | null;
   registered_at: string | null;
@@ -79,6 +86,8 @@ export interface TreatmentLedger {
   life_threatening_declared_by: string | null;
   discharge_ready?: boolean;
   discharged_at?: string | null;
+  discharge_summary_text?: string | null;
+  final_bill_items?: BillLineItem[];
 }
 
 export interface ClaimPack {
@@ -88,6 +97,8 @@ export interface ClaimPack {
   approved_inr: number;
   itemized_bills_attached: boolean;
   discharge_summary_attached: boolean;
+  discharge_summary_id?: string | null;
+  itemized_bill_id?: string | null;
   police_confirmation_attached: boolean;
   sha_reference_id: string | null;
   validation_errors: string[];

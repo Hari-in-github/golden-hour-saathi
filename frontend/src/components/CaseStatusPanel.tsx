@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clock, FileCheck2, HeartPulse, Languages, PhoneCall, Scale, ShieldCheck, Stethoscope, UserRound, Wallet } from "lucide-react";
+import { Award, Clock, FileCheck2, HeartPulse, Languages, PhoneCall, Scale, ShieldCheck, Sparkles, Stethoscope, UserRound, Wallet } from "lucide-react";
 import type { CaseDetailResponse, RoleAgent } from "../types";
 import { POLICE_STATUS_LABEL, isIdentified, languageName, patientLabel } from "./caseStatus";
 
@@ -61,7 +61,15 @@ function CoverMeter({ detail }: { detail: Detail }) {
   );
 }
 
-function TreatmentCard({ detail, onMarkAdmitted }: { detail: Detail; onMarkAdmitted?: () => void }) {
+function TreatmentCard({
+  detail,
+  onMarkAdmitted,
+  onGenerateDummyDischarge,
+}: {
+  detail: Detail;
+  onMarkAdmitted?: () => void;
+  onGenerateDummyDischarge?: () => void;
+}) {
   const c = detail.case;
   return (
     <div className="card">
@@ -105,6 +113,10 @@ function TreatmentCard({ detail, onMarkAdmitted }: { detail: Detail; onMarkAdmit
       <Row label="Discharge">
         {c.treatment.discharge_ready ? (
           <span className="pill green">Discharged · final bill {inr(c.claim.claimed_inr || detail.treatment_coverage.spend_inr)}</span>
+        ) : onGenerateDummyDischarge ? (
+          <button className="btn sm" onClick={onGenerateDummyDischarge}>
+            <Sparkles size={13} /> Dummy discharge &amp; bill
+          </button>
         ) : (
           <span className="muted">In treatment</span>
         )}
@@ -208,9 +220,16 @@ function OfficerBrief({ detail }: { detail: Detail }) {
   );
 }
 
-function ClaimCard({ detail }: { detail: Detail }) {
+function ClaimCard({
+  detail,
+  onGenerateDummyDischarge,
+}: {
+  detail: Detail;
+  onGenerateDummyDischarge?: () => void;
+}) {
   const c = detail.case;
   const claim = detail.claim_eligibility;
+  const billItems = c.treatment.final_bill_items ?? [];
   return (
     <div className="card">
       <div className="section-head">
@@ -235,6 +254,19 @@ function ClaimCard({ detail }: { detail: Detail }) {
           </span>
         </Row>
       )}
+      <Row label="Documents">
+        <span className="small">
+          Bills: {c.claim.itemized_bills_attached ? c.claim.itemized_bill_id ?? "Attached" : "Missing"} · Summary:{" "}
+          {c.claim.discharge_summary_attached ? c.claim.discharge_summary_id ?? "Attached" : "Missing"}
+        </span>
+      </Row>
+      {onGenerateDummyDischarge && (
+        <Row label="Demo discharge">
+          <button className="btn sm" onClick={onGenerateDummyDischarge}>
+            <Sparkles size={13} /> {c.treatment.discharge_ready ? "Regenerate dummy discharge & summary" : "Generate dummy discharge & summary"}
+          </button>
+        </Row>
+      )}
       {!claim.eligible && claim.missing_requirements.length > 0 && (
         <>
           <div className="small muted">Still needed:</div>
@@ -246,6 +278,79 @@ function ClaimCard({ detail }: { detail: Detail }) {
         </>
       )}
       <CoverMeter detail={detail} />
+      {billItems.length > 0 && (
+        <>
+          <div className="small muted" style={{ marginTop: 10 }}>
+            Itemized final bill ({inr(c.claim.claimed_inr || detail.treatment_coverage.spend_inr)}):
+          </div>
+          <ul className="bill-items">
+            {billItems.map((item) => (
+              <li key={item.item_name}>
+                <span>
+                  {item.item_name} <span className="muted">({item.category})</span>
+                </span>
+                <strong>{inr(item.amount_inr)}</strong>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {c.treatment.discharge_summary_text && (
+        <div className="summary-box">{c.treatment.discharge_summary_text}</div>
+      )}
+    </div>
+  );
+}
+
+function FamilyCaseStatusCard({ detail }: { detail: Detail }) {
+  const c = detail.case;
+  const cov = detail.treatment_coverage;
+  const police = POLICE_STATUS_LABEL[detail.police_status];
+  return (
+    <div className="card">
+      <div className="section-head">
+        <HeartPulse size={15} /> Current case status
+        <span className="pill blue">{c.case_id}</span>
+      </div>
+      <Row label="Patient">{patientLabel(detail)}</Row>
+      {c.patient.family_phone && <Row label="Family phone">{c.patient.family_phone}</Row>}
+      <Row label="Injury">{c.patient.injury_summary || "—"}</Row>
+      <Row label="Crash place">{c.patient.crash_location || c.patient.highway_or_road || "—"}</Row>
+      <Row label="Hospital">{c.hospital?.name ?? <span className="muted">Not assigned yet</span>}</Row>
+      <Row label="Admission">
+        {c.treatment.admitted_at ? <span className="pill green">{ist(c.treatment.admitted_at)}</span> : <span className="muted">Not recorded yet</span>}
+      </Row>
+      <Row label="Doctor">
+        {c.treatment.handed_off_to_doctor ? c.treatment.doctor_name : <span className="muted">Not handed off yet</span>}
+      </Row>
+      <Row label="PM-RAHAT">
+        {c.treatment.pm_rahat_tx_id ? (
+          <>
+            <strong>{c.treatment.pm_rahat_tx_id}</strong> · {inr(cov.spend_inr)} / {inr(cov.cap_inr)} (Day {cov.day_of_treatment} of 7)
+          </>
+        ) : (
+          <span className="muted">Not opened yet</span>
+        )}
+      </Row>
+      <Row label="Discharge">
+        {c.treatment.discharge_ready ? (
+          <span className="pill green">Ready · {inr(c.claim.claimed_inr || cov.spend_inr)}</span>
+        ) : (
+          <span className="muted">In treatment</span>
+        )}
+      </Row>
+      <Row label="Police eDAR">
+        <span className={`pill ${police.tone}`}>{police.text}</span>
+      </Row>
+      <Row label="Hospital claim">
+        {c.claim.status === "settled"
+          ? `Paid (${inr(c.claim.approved_inr)})`
+          : c.claim.status === "submitted"
+            ? `Submitted (${c.claim.claim_id ?? "SHA reviewing"})`
+            : detail.claim_eligibility.eligible
+              ? "Ready to submit"
+              : "Pending discharge/police"}
+      </Row>
     </div>
   );
 }
@@ -285,6 +390,30 @@ function CompensationCard({ detail }: { detail: Detail }) {
           <div className="muted">{r.description}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+function RahVeerCard({ detail }: { detail: Detail }) {
+  const gs = detail.case.good_samaritan;
+  return (
+    <div className="card">
+      <div className="section-head">
+        <Award size={15} /> Rah-Veer helper award <span className="tag">₹25,000 · DM Committee</span>
+      </div>
+      <Row label="Helper">{gs.bystander_name ?? <span className="muted">Not recorded yet</span>}</Row>
+      <Row label="Status">
+        <span className={`pill ${gs.status === "nominated" || gs.status === "approved" ? "green" : "blue"}`}>
+          {gs.status === "nominated"
+            ? "Sent to police for DM committee"
+            : gs.status === "approved"
+              ? "Approved"
+              : "Requires helper consent"}
+        </span>
+      </Row>
+      {gs.hospital_certificate_id && <Row label="Hospital cert">{gs.hospital_certificate_id}</Row>}
+      {gs.police_certificate_id && <Row label="Police cert">{gs.police_certificate_id}</Row>}
+      <p className="hint">Recorded only when the helper agrees to share their details with the police.</p>
     </div>
   );
 }
@@ -335,19 +464,21 @@ function DemoControls({
 }
 
 /** The case as one role needs it: the desk sees the patient and treatment, the police call sees what the officer
- *  is told and the deadline, claim & family see the claim and the family's side. */
+ *  is told and the deadline, billing sees the claim & discharge summary, and family sees compensation & Rah-Veer. */
 export function CaseStatusPanel({
   detail,
   role,
   onAdvanceClock,
   onMarkAdmitted,
+  onGenerateDummyDischarge,
   onResetDemo,
   onSettleClaim,
 }: {
   detail: CaseDetailResponse | null;
-  role: Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
+  role: Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_billing" | "family_support">;
   onAdvanceClock?: (p: ClockPayload) => void;
   onMarkAdmitted?: () => void;
+  onGenerateDummyDischarge?: () => void;
   onResetDemo?: () => void;
   onSettleClaim?: () => void;
 }) {
@@ -357,7 +488,7 @@ export function CaseStatusPanel({
       {role === "desk_copilot" && (
         <>
           <PatientCard detail={detail} />
-          <TreatmentCard detail={detail} onMarkAdmitted={onMarkAdmitted} />
+          <TreatmentCard detail={detail} onMarkAdmitted={onMarkAdmitted} onGenerateDummyDischarge={onGenerateDummyDischarge} />
           <PoliceCard detail={detail} compact />
         </>
       )}
@@ -367,11 +498,18 @@ export function CaseStatusPanel({
           <OfficerBrief detail={detail} />
         </>
       )}
-      {role === "claim_family" && (
+      {role === "claim_billing" && (
         <>
-          <ClaimCard detail={detail} />
+          <ClaimCard detail={detail} onGenerateDummyDischarge={onGenerateDummyDischarge} />
+          <PoliceCard detail={detail} compact />
+        </>
+      )}
+      {role === "family_support" && (
+        <>
+          <FamilyCaseStatusCard detail={detail} />
           <FamilyCard detail={detail} />
           <CompensationCard detail={detail} />
+          <RahVeerCard detail={detail} />
         </>
       )}
       {onAdvanceClock && (

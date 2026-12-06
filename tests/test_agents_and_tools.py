@@ -21,7 +21,8 @@ def test_agent_registry_and_adk_agents_construct() -> None:
         RoleAgent.BYSTANDER,
         RoleAgent.DESK_COPILOT,
         RoleAgent.POLICE_CALLER,
-        RoleAgent.CLAIM_FAMILY,
+        RoleAgent.CLAIM_BILLING,
+        RoleAgent.FAMILY_SUPPORT,
         RoleAgent.STAFF_COPILOT,
     }.issubset(roles)
 
@@ -37,7 +38,7 @@ async def test_adk_agent_graph_builds(tmp_path: Path) -> None:
     agents = build_adk_agents(toolkit)
     assert RoleAgent.BYSTANDER in agents
     assert RoleAgent.SYSTEM in agents
-    assert len(agents[RoleAgent.SYSTEM].sub_agents) == 4
+    assert len(agents[RoleAgent.SYSTEM].sub_agents) == 5
 
 
 async def test_full_5_step_multi_agent_flow_with_readback_gate(tmp_path: Path) -> None:
@@ -115,13 +116,13 @@ async def test_full_5_step_multi_agent_flow_with_readback_gate(tmp_path: Path) -
 
     # 5. Billing submits the claim on TMS 2.0 via read-back + "Yes"; the State Health Agency settles it
     t5 = await orch.handle_turn(
-        RoleAgent.CLAIM_FAMILY,
+        RoleAgent.CLAIM_BILLING,
         cid,
         "Check and submit PM-RAHAT claim",
         prefer_live_adk=False,
     )
     assert t5.pending_action is not None
-    await orch.handle_turn(RoleAgent.CLAIM_FAMILY, cid, "Yes confirm", prefer_live_adk=False)
+    await orch.handle_turn(RoleAgent.CLAIM_BILLING, cid, "Yes confirm", prefer_live_adk=False)
     c_final = await repo.get_case(cid)
     assert c_final is not None
     assert c_final.claim.status == "submitted" and c_final.stage == FunnelStage.POLICE_CONFIRMED
@@ -197,19 +198,61 @@ async def test_post_police_happy_path_with_identity_spend_and_discharge(tmp_path
     assert dis_turn.pending_action is not None
     dis_conf = await orch.handle_turn(RoleAgent.DESK_COPILOT, cid, "Haan", prefer_live_adk=False)
     assert dis_conf.handoff is not None
-    assert dis_conf.handoff.to_agent == RoleAgent.CLAIM_FAMILY
+    assert dis_conf.handoff.to_agent == RoleAgent.CLAIM_BILLING
 
     case_dis = await repo.get_case(cid)
     assert case_dis is not None
     assert case_dis.treatment.discharge_ready is True
     assert case_dis.claim.claimed_inr == 63_400
+    assert case_dis.treatment.discharge_summary_text is not None
+    assert sum(i.amount_inr for i in case_dis.treatment.final_bill_items) == 63_400
 
-    # 6. Billing submits claim
-    clm_turn = await orch.handle_turn(RoleAgent.CLAIM_FAMILY, cid, "Check and submit claim", prefer_live_adk=False)
+    # 6. Billing submits claim -> hands off to Family Support
+    clm_turn = await orch.handle_turn(RoleAgent.CLAIM_BILLING, cid, "Check and submit claim", prefer_live_adk=False)
     assert clm_turn.pending_action is not None
-    await orch.handle_turn(RoleAgent.CLAIM_FAMILY, cid, "Haan", prefer_live_adk=False)
+    clm_conf = await orch.handle_turn(RoleAgent.CLAIM_BILLING, cid, "Haan", prefer_live_adk=False)
+    assert clm_conf.handoff is not None and clm_conf.handoff.to_agent == RoleAgent.FAMILY_SUPPORT
     case_end = await repo.get_case(cid)
     assert case_end is not None and case_end.claim.status == "submitted"
+
+    # 7. Family & Rah-Veer agent shares full case status, compensation & consented helper nomination
+    fam_status = await orch.handle_turn(
+        RoleAgent.FAMILY_SUPPORT, cid, "Please give the current status of all details", prefer_live_adk=False
+    )
+    assert "Suresh Verma" in fam_status.reply_text
+    assert "submitted" in fam_status.reply_text
+    assert "confirmed" in fam_status.reply_text
+
+    fam_comp = await orch.handle_turn(
+        RoleAgent.FAMILY_SUPPORT, cid, "Family ko kya compensation milega?", prefer_live_adk=False
+    )
+    assert "50,000" in fam_comp.reply_text
+    gs_turn = await orch.handle_turn(
+        RoleAgent.FAMILY_SUPPORT,
+        cid,
+        "Helper agrees to share details for the Rah-Veer 25,000 reward",
+        prefer_live_adk=False,
+    )
+    assert gs_turn.pending_action is not None
+    await orch.handle_turn(RoleAgent.FAMILY_SUPPORT, cid, "Haan", prefer_live_adk=False)
+    case_fam = await repo.get_case(cid)
+    assert case_fam is not None and case_fam.good_samaritan.status == "nominated"
+
+    upd_turn = await orch.handle_turn(
+        RoleAgent.FAMILY_SUPPORT,
+        cid,
+        "Patient ka naam Suresh Kumar Verma hai, age 32, male, family phone +91-9876543210 — update kar do.",
+        prefer_live_adk=False,
+    )
+    assert upd_turn.pending_action is not None
+    assert upd_turn.pending_action.tool_name == "update_patient_details"
+    await orch.handle_turn(RoleAgent.FAMILY_SUPPORT, cid, "Haan", prefer_live_adk=False)
+    case_upd = await repo.get_case(cid)
+    assert case_upd is not None
+    assert case_upd.patient.name == "Suresh Kumar Verma"
+    assert case_upd.patient.age == 32
+    assert case_upd.patient.gender == "male"
+    assert case_upd.patient.family_phone == "+91-9876543210"
 
 
 async def test_cross_role_confirmation_isolation_and_retry(tmp_path: Path) -> None:

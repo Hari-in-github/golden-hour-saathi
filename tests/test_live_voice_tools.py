@@ -175,14 +175,65 @@ def test_telemetry_counts_only_real_live_turns() -> None:
 async def test_claim_goes_only_with_documents_and_helper_only_with_consent(tmp_path: Path) -> None:
     repo = SQLiteCaseRepository(tmp_path / "c.db")
     await repo.init()
-    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.CLAIM_FAMILY, "CASE-C1")}
+    toolkit = CaseToolkit(repo)
+    claim_tools = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.CLAIM_BILLING, "CASE-C1")}
+    family_tools = {f.__name__: f for f in build_live_tools(toolkit, RoleAgent.FAMILY_SUPPORT, "CASE-C1")}
 
-    held = await tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=False)
+    assert "submit_claim_on_tms" in claim_tools
+    assert "generate_dummy_discharge_summary" in claim_tools
+    assert "record_helper_for_rahveer" not in claim_tools
+    assert "get_case_status_for_family" in family_tools
+    assert "update_patient_details" in family_tools
+    assert "get_family_compensation_guidance" in family_tools
+    assert "record_helper_for_rahveer" in family_tools
+    assert "submit_claim_on_tms" not in family_tools
+
+    fam_status = await family_tools["get_case_status_for_family"]()
+    assert fam_status["case_id"] == "CASE-C1"
+    assert "patient" in fam_status and "hospital" in fam_status and "treatment" in fam_status
+    assert "police" in fam_status and "claim" in fam_status and "good_samaritan_rahveer" in fam_status
+
+    upd_req = await family_tools["update_patient_details"](
+        patient_name="Ramesh Kumar", age=34, gender="male", family_phone="+91-9876543210", family_language="hindi"
+    )
+    assert upd_req["status"] == "awaiting_confirmation"
+    case_before = await repo.get_case("CASE-C1")
+    assert case_before is not None and case_before.patient.identity_status == "unidentified"
+    upd_done = await family_tools["confirm_pending_action"]()
+    assert upd_done["status"] == "executed"
+    case_after = await repo.get_case("CASE-C1")
+    assert case_after is not None
+    assert case_after.patient.name == "Ramesh Kumar"
+    assert case_after.patient.identity_status == "identified"
+    assert case_after.patient.age == 34
+    assert case_after.patient.gender == "male"
+    assert case_after.patient.family_phone == "+91-9876543210"
+    assert case_after.patient.family_language is not None and case_after.patient.family_language.value == "hi"
+
+    held = await claim_tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=False)
     assert held["status"] == "needs_information" and held["missing"] == ["discharge summary"]
-    ready = await tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=True)
+    ready = await claim_tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=True)
     assert ready["status"] == "awaiting_confirmation" and "attached" in ready["readback_text"]
 
-    asked = await tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=False)
+    asked = await family_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=False)
     assert asked["status"] == "needs_information"
-    agreed = await tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=True)
+    agreed = await family_tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=True)
     assert agreed["status"] == "awaiting_confirmation"
+
+
+async def test_dummy_discharge_and_final_summary_generator(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "d.db")
+    await repo.init()
+    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.CLAIM_BILLING, "CASE-D1")}
+    gen = await tools["generate_dummy_discharge_summary"]()
+    assert gen["status"] == "generated"
+    assert gen["final_bill_inr"] > 0
+    assert sum(i["amount_inr"] for i in gen["final_bill_items"]) == gen["final_bill_inr"]
+    assert "DISCHARGE SUMMARY" in gen["discharge_summary_text"]
+
+    case = await repo.get_case("CASE-D1")
+    assert case is not None
+    assert case.treatment.discharge_ready is True
+    assert case.claim.itemized_bills_attached is True
+    assert case.claim.discharge_summary_attached is True
+    assert case.claim.claimed_inr == gen["final_bill_inr"]

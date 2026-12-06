@@ -226,22 +226,36 @@ class LiveVoiceGateway:
         state: dict[str, Any],
     ) -> bool:
         """Carries one Gemini Live connection. True: the browser left; False: Gemini ended the connection."""
+        state["pending_created_this_turn"] = False
+        state["model_spoke_since_pending"] = False
 
         async def run_tool(fc: types.FunctionCall) -> None:
             name = fc.name or ""
             args = dict(fc.args or {})
             started = time.perf_counter()
-            try:
-                safe = _json_safe(await tools_by_name[name](**args))
-            except Exception as exc:  # report the failure to the model and to the screen
-                logger.exception("Tool %s failed", name)
-                safe = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+            if name == "confirm_pending_action" and state.get("pending_created_this_turn"):
+                safe: Any = {
+                    "status": "not_allowed",
+                    "error": (
+                        "Cannot confirm a pending action in the same turn it was created. "
+                        "Read back the details to the user and wait for their explicit confirmation."
+                    ),
+                }
+            else:
+                try:
+                    safe = _json_safe(await tools_by_name[name](**args))
+                except Exception as exc:  # report the failure to the model and to the screen
+                    logger.exception("Tool %s failed", name)
+                    safe = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
             await session.send_tool_response(
                 function_responses=[
                     types.FunctionResponse(id=fc.id, name=name, response={"result": safe})
                 ]
             )
             status = safe.get("status") if isinstance(safe, dict) else None
+            if status == "awaiting_confirmation":
+                state["pending_created_this_turn"] = True
+                state["model_spoke_since_pending"] = False
             cited = safe.get("citations") if isinstance(safe, dict) else None
             await websocket.send_json(
                 {
@@ -295,6 +309,8 @@ class LiveVoiceGateway:
                     if sc is None:
                         continue
                     if sc.interrupted:
+                        state["pending_created_this_turn"] = False
+                        state["model_spoke_since_pending"] = False
                         # The cut-off reply is over: the next one is a new exchange with its own turn id, so the
                         # page never joins the two.
                         if turn.model_started:
@@ -307,6 +323,8 @@ class LiveVoiceGateway:
                             return
                         continue
                     if sc.input_transcription and sc.input_transcription.text:
+                        state["pending_created_this_turn"] = False
+                        state["model_spoke_since_pending"] = False
                         turn.user_text += sc.input_transcription.text
                         await websocket.send_json(
                             {
@@ -321,6 +339,8 @@ class LiveVoiceGateway:
                             inline = part.inline_data
                             if not (inline and inline.data):
                                 continue
+                            if state.get("pending_created_this_turn"):
+                                state["model_spoke_since_pending"] = True
                             if not turn.model_started:
                                 turn.model_started = True
                                 turn.latency_ms = turn.latency_since_speech()
@@ -337,6 +357,8 @@ class LiveVoiceGateway:
                                 }
                             )
                     if sc.output_transcription and sc.output_transcription.text:
+                        if state.get("pending_created_this_turn"):
+                            state["model_spoke_since_pending"] = True
                         await websocket.send_json(
                             {
                                 "type": "transcript",
@@ -347,6 +369,9 @@ class LiveVoiceGateway:
                             }
                         )
                     # An empty turn (no agent audio yet, e.g. around a tool call) does not end the exchange.
+                    if sc.turn_complete and (turn.model_started or state.get("model_spoke_since_pending")):
+                        state["pending_created_this_turn"] = False
+                        state["model_spoke_since_pending"] = False
                     if sc.turn_complete and turn.model_started:
                         await self._record_turn_metric(case_id, role, turn)
                         turn.next()
@@ -369,7 +394,7 @@ class LiveVoiceGateway:
                         raw = receive.result()
                     except WebSocketDisconnect:
                         return True
-                    await self._forward_browser_message(websocket, session, toolkit, role, case_id, turn, raw)
+                    await self._forward_browser_message(websocket, session, toolkit, role, case_id, turn, state, raw)
                     continue
                 recv_task.result()  # a Gemini-side failure is raised to the reconnecting caller
                 return False
@@ -387,18 +412,25 @@ class LiveVoiceGateway:
         role: RoleAgent,
         case_id: str,
         turn: _TurnClock,
+        state: dict[str, Any],
         raw: str,
     ) -> None:
         payload = json.loads(raw)
         msg_type = payload.get("type")
         if msg_type == "audio_chunk":
             pcm_bytes = base64.b64decode(payload["data_b64"])
+            prev_speech = turn.last_speech_at
             turn.observe_mic(pcm_bytes)
+            if turn.last_speech_at != prev_speech:
+                state["pending_created_this_turn"] = False
+                state["model_spoke_since_pending"] = False
             await session.send_realtime_input(
                 audio=types.Blob(data=pcm_bytes, mime_type="audio/pcm;rate=16000")
             )
         elif msg_type == "user_text":
             text = payload.get("text", "")
+            state["pending_created_this_turn"] = False
+            state["model_spoke_since_pending"] = False
             turn.mark_speech_end()
             turn.user_text += text
             await websocket.send_json(
@@ -416,6 +448,8 @@ class LiveVoiceGateway:
         elif msg_type == "barge_in":
             await websocket.send_json({"type": "interrupted", "reason": "barge_in"})
         elif msg_type == "confirm_action":
+            state["pending_created_this_turn"] = False
+            state["model_spoke_since_pending"] = False
             safe = _json_safe(
                 await toolkit.confirm_pending_action(case_id, payload.get("action_id"), actor_role=role)
             )

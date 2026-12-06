@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightLeft, CheckCircle2, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, HeartHandshake, Mic, MicOff, PhoneOutgoing, Send, Stethoscope, Wallet } from "lucide-react";
 import { api } from "../api";
 import { useVoiceSession } from "../audio/useVoiceSession";
 import { CallStrip } from "../components/CallStrip";
@@ -10,10 +10,15 @@ import { SystemLine } from "../components/SystemLine";
 import { VoiceModeBadge } from "../components/VoiceModeBadge";
 import type { AccidentCase, CaseDetailResponse, RoleAgent } from "../types";
 
-type StaffRole = Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_family">;
+type StaffRole = Extract<RoleAgent, "desk_copilot" | "police_caller" | "claim_billing" | "family_support">;
 
 // Who is speaking to the agent on each staff screen.
-const SPEAKER: Record<StaffRole, string> = { desk_copilot: "Staff", police_caller: "Officer", claim_family: "Billing" };
+const SPEAKER: Record<StaffRole, string> = {
+  desk_copilot: "Staff",
+  police_caller: "Officer",
+  claim_billing: "Billing",
+  family_support: "Family",
+};
 
 function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
   const c = detail?.case;
@@ -21,9 +26,12 @@ function calleeFor(role: StaffRole, detail: CaseDetailResponse | null): string {
     const who = [c?.police.officer_name ?? c?.police.assigned_officer, c?.police.station_name].filter(Boolean).join(" · ");
     return who ? `Signed in to eDAR: ${who}` : "The station officer, signed in to eDAR";
   }
-  if (role === "claim_family") {
+  if (role === "claim_billing") {
+    return "Hospital billing desk (TMS 2.0)";
+  }
+  if (role === "family_support") {
     const fam = c?.treatment.family_notice_language ?? c?.patient.family_language;
-    return fam ? `Hospital billing, and the family in ${languageName(fam)}` : "Hospital billing, and the family";
+    return fam ? `The family in ${languageName(fam)}, and the helper` : "The patient's family, and the helper";
   }
   return "Emergency desk, hands-free";
 }
@@ -64,17 +72,32 @@ const ROLE_COPY: Record<StaffRole, { title: string; who: string; intro: string; 
       { label: "Reject", text: "Yeh road accident nahi tha, ghar par girne se chot lagi hai. Reject kar do." },
     ],
   },
-  claim_family: {
-    title: "Claim & family",
-    who: "Used by: hospital billing, and the family in their own language",
+  claim_billing: {
+    title: "Hospital claim & billing",
+    who: "Used by: hospital billing, after discharge",
     intro:
-      "Checks the hospital's claim against the scheme rules before it is submitted, and explains the family's separate compensation route.",
+      "Checks the discharge summary, itemized bill, and scheme rules before hospital billing submits the PM-RAHAT claim on TMS 2.0 (only after billing says “haan”).",
     icon: <Wallet size={18} />,
     prompts: [
+      { label: "Generate dummy discharge", text: "Generate a dummy discharge and final summary for this case." },
       { label: "Is the claim ready?", text: "Is the PM-RAHAT claim pack ready to submit?" },
       { label: "Submit the claim", text: "Claim pack check karke TMS par submit kar do." },
+      { label: "Check treatment cap", text: "How much of the ₹1.5 lakh limit is used?" },
+    ],
+  },
+  family_support: {
+    title: "Family status & Rah-Veer",
+    who: "Used by: the patient's family (in their language) & Good Samaritan helper",
+    intro:
+      "Shares the current status of all case details (hospital, treatment cover, police eDAR, claim) in the family's language, updates the patient's name and personal details after “haan”, explains separate compensation (Hit-and-Run ₹2L/₹50k or MACT), and records a consented helper for the ₹25,000 Rah-Veer award.",
+    icon: <HeartHandshake size={18} />,
+    prompts: [
+      { label: "Current case status", text: "Please give the family the current status of all details in this case." },
+      { label: "Update patient details", text: "Patient ka naam Ramesh Kumar hai, age 34, male, family phone +91-9876543210 — update kar do." },
       { label: "Family compensation", text: "Family ko kya compensation mil sakta hai?" },
       { label: "Is ₹1.5 lakh paid to us?", text: "Kya 1.5 lakh rupaye family ke account mein aayenge?" },
+      { label: "Hit-and-run documents", text: "Hit-and-run compensation ke liye kaunse documents chahiye?" },
+      { label: "Nominate Rah-Veer", text: "Helper agrees to share details for the Rah-Veer 25,000 reward." },
     ],
   },
 };
@@ -123,6 +146,11 @@ export function DeskCopilotScreen({
     await onRefreshCase(caseId);
   };
 
+  const handleGenerateDummyDischarge = async () => {
+    await api.generateDummyDischarge(caseId);
+    await onRefreshCase(caseId);
+  };
+
   const handleMarkAdmitted = async () => {
     await api.markAdmitted(caseId);
     await onRefreshCase(caseId);
@@ -139,11 +167,13 @@ export function DeskCopilotScreen({
     lastHandoff ??
     (role === "desk_copilot" && caseDetail?.police_status === "confirmed"
       ? `Police accepted eDAR (${c?.police.edar_id ?? caseId}) — full PM-RAHAT cover unlocked and claim unblocked.`
-      : role === "claim_family" && c?.treatment.discharge_ready
+      : role === "claim_billing" && c?.treatment.discharge_ready
         ? `Hospital desk finalized discharge & bill (₹${(c.claim.claimed_inr || c.treatment.spend_inr).toLocaleString("en-IN")}) — ready to check and submit SHA claim.`
-        : role === "claim_family" && caseDetail?.police_status === "confirmed"
+        : role === "claim_billing" && caseDetail?.police_status === "confirmed"
           ? `Police accepted eDAR (${c?.police.edar_id ?? caseId}) — awaiting hospital discharge & final bill.`
-          : null);
+          : role === "family_support" && c?.claim.status === "submitted"
+            ? `Hospital claim (${c.claim.claim_id}) submitted to SHA — guide the family on compensation & Rah-Veer.`
+            : null);
 
   return (
     <div className="workspace">
@@ -270,6 +300,9 @@ export function DeskCopilotScreen({
         role={role}
         onAdvanceClock={handleAdvanceClock}
         onMarkAdmitted={role === "desk_copilot" ? handleMarkAdmitted : undefined}
+        onGenerateDummyDischarge={
+          role === "desk_copilot" || role === "claim_billing" ? handleGenerateDummyDischarge : undefined
+        }
         onSettleClaim={handleSettleClaim}
         onResetDemo={onResetDemo}
       />

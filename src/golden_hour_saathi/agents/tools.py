@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import re
 import uuid
 from datetime import timedelta, timezone
@@ -9,6 +10,7 @@ from golden_hour_saathi.agents.a2a import build_a2a_handoff
 from golden_hour_saathi.domain.models import (
     AccidentCase,
     AuditEvent,
+    BillLineItem,
     FunnelStage,
     HospitalInfo,
     LanguageCode,
@@ -17,6 +19,7 @@ from golden_hour_saathi.domain.models import (
     utc_now,
 )
 from golden_hour_saathi.domain.rules import (
+    compute_claim_eligibility,
     compute_compensation_options,
     compute_golden_hour_status,
     compute_good_samaritan_eligibility,
@@ -96,6 +99,78 @@ def _known_language(lang: str | LanguageCode | None) -> LanguageCode | None:
     if not lang:
         return None
     return _KNOWN_LANGUAGES.get(lang.strip().lower())
+
+
+def _build_random_discharge_package(
+    case: AccidentCase,
+    target_total_inr: int | None = None,
+) -> tuple[int, list[BillLineItem], str]:
+    """Build a randomized clinical discharge summary and itemized final bill summing to exact total INR."""
+    total = (
+        int(target_total_inr)
+        if target_total_inr is not None and target_total_inr > 0
+        else (random.randint(32, 118) * 1000 + random.choice([0, 200, 400, 650, 800]))
+    )
+    templates = [
+        ("Emergency Trauma Resuscitation & Wound Care", "Emergency & Stabilization"),
+        ("CT Brain / Digital X-Ray & Trauma Lab Panel", "Diagnostics & Lab"),
+        ("Orthopedic Debridement, Reduction & Stabilization", "Surgery / Procedure"),
+        ("Trauma ICU / High-Dependency Ward Monitoring", "ICU & Ward"),
+        ("Emergency Pharmacy, IV Analgesics & Implants", "Pharmacy & Consumables"),
+    ]
+    weights = [random.randint(10, 35) for _ in templates]
+    weight_sum = sum(weights)
+    amounts: list[int] = []
+    allocated = 0
+    for idx, w in enumerate(weights):
+        if idx == len(weights) - 1:
+            amounts.append(max(0, total - allocated))
+        else:
+            amt = max(500, int((total * w) / weight_sum / 100) * 100)
+            if allocated + amt > total:
+                amt = max(0, total - allocated)
+            amounts.append(amt)
+            allocated += amt
+
+    items = [
+        BillLineItem(item_name=name, category=cat, amount_inr=amt)
+        for (name, cat), amt in zip(templates, amounts, strict=True)
+        if amt > 0
+    ]
+
+    injury = case.patient.injury_summary or random.choice([
+        "Blunt road-traffic trauma with right lower-limb fracture and soft-tissue laceration",
+        "Two-wheeler collision with mild head injury (GCS 15/15) and clavicular contusion",
+        "Highway crash trauma with tibial fracture and superficial chest abrasions",
+    ])
+    procedures = random.choice([
+        "Primary ATLS trauma survey, IV fluid resuscitation, wound debridement & closed orthopedic splinting.",
+        "CT head & cervical spine clearance, hemostatic suturing, analgesics/tetanus prophylaxis & limb immobilization.",
+        "Emergency surgical wound repair, tetanus/antibiotic cover, serial neuro-vascular monitoring & physiotherapy mobilization.",
+    ])
+    condition = random.choice([
+        "Afebrile, hemodynamically stable (BP 118/76 mmHg, SpO2 99% on room air), pain controlled.",
+        "Alert and oriented (GCS 15/15), vitals stable, surgical dressing dry and intact.",
+        "Vitals stable, tolerating oral diet, neurovascularly intact distally; cleared for supervised home recovery.",
+    ])
+    follow_up = random.choice([
+        "Ortho OPD review in 7 days; stitch/cast check and limb elevation.",
+        "Trauma clinic follow-up in 5 days; repeat dressing and red-flag warning signs explained.",
+        "Review with treating surgeon after 7 days; continue prescribed oral antibiotics and analgesics.",
+    ])
+    doctor = case.treatment.doctor_name or "Dr. Ananya Rao"
+    hospital = case.hospital.name if case.hospital else "PM-RAHAT Designated Trauma Centre"
+    tx = case.treatment.pm_rahat_tx_id or case.case_id
+    summary = (
+        f"DISCHARGE SUMMARY ({hospital} | TX: {tx})\n"
+        f"Patient: {case.patient.name} | Attending: {doctor}\n"
+        f"Diagnosis / Injury: {injury}\n"
+        f"Course & Procedures: {procedures}\n"
+        f"Condition at Discharge: {condition}\n"
+        f"Follow-up Plan: {follow_up}\n"
+        f"Final PM-RAHAT Bill: ₹{total:,} (Itemized bill & discharge summary attached; zero deposit charged)."
+    )
+    return total, items, summary
 
 
 class CaseToolkit:
@@ -430,6 +505,106 @@ class CaseToolkit:
             assisted_in_golden_hour=assisted_in_gh,
         )
         return res.model_dump(mode="json")
+
+    async def get_family_case_status(self, case_id: str) -> dict[str, Any]:
+        """Full current status snapshot across roadside rescue, hospital treatment, police eDAR, claim, and Rah-Veer."""
+        case = await self._get_or_create_case(case_id)
+        now = utc_now()
+        gh = compute_golden_hour_status(case.crash_time, case.treatment.admitted_at, now)
+        cov = compute_treatment_coverage(
+            case.treatment.spend_inr,
+            case.treatment.admitted_at,
+            now,
+            case.patient.has_pmjay,
+            case.patient.has_private_insurance,
+        )
+        police_status = derive_police_status(case, now)
+        police_clk = compute_police_clock(
+            case.police.edar_sent_at,
+            case.police.confirmation_window_hours,
+            case.police.confirmed_at,
+            now,
+        )
+        sha_clk = compute_sha_clock(case.claim.submitted_at, case.claim.settled_at, now)
+        claim_elig = compute_claim_eligibility(case)
+        gs_elig = await self.check_good_samaritan_reward(case_id)
+        routes = compute_compensation_options(is_hit_and_run=case.patient.is_hit_and_run)
+        fam_lang = case.treatment.family_notice_language or case.patient.family_language
+        return {
+            "case_id": case.case_id,
+            "stage": case.stage.value,
+            "district": case.district,
+            "crash_time_ist": case.crash_time.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime(
+                "%d %b %Y, %I:%M %p IST"
+            ),
+            "emergency_112_connected": case.emergency_112_connected,
+            "patient": {
+                "name": case.patient.name if case.patient.identity_status == "identified" else "Unidentified patient",
+                "identity_status": case.patient.identity_status,
+                "age": case.patient.age,
+                "age_is_estimate": case.patient.age_is_estimate,
+                "gender": case.patient.gender,
+                "injury_summary": case.patient.injury_summary,
+                "crash_location": case.patient.crash_location or case.patient.highway_or_road,
+                "is_hit_and_run": case.patient.is_hit_and_run,
+                "family_language": LANGUAGE_NAMES.get(fam_lang) if fam_lang else None,
+            },
+            "hospital": {
+                "name": case.hospital.name if case.hospital else None,
+                "trauma_level": case.hospital.trauma_level if case.hospital else None,
+                "pm_rahat_designated": case.hospital.is_pm_rahat_designated if case.hospital else None,
+                "admitted": case.treatment.admitted_at is not None,
+                "admitted_within_golden_hour": gh.within_golden_hour if case.treatment.admitted_at else None,
+                "golden_hour_elapsed_minutes": gh.elapsed_minutes,
+            },
+            "treatment": {
+                "pm_rahat_tx_id": case.treatment.pm_rahat_tx_id,
+                "no_deposit_notified_family": case.treatment.no_deposit_notified_family,
+                "life_threatening": case.treatment.life_threatening,
+                "life_threatening_declared_by": case.treatment.life_threatening_declared_by,
+                "doctor_handed_off": case.treatment.handed_off_to_doctor,
+                "doctor_name": case.treatment.doctor_name,
+                "spend_inr": cov.spend_inr,
+                "cap_inr": cov.cap_inr,
+                "remaining_inr": cov.remaining_inr,
+                "day_of_treatment": cov.day_of_treatment,
+                "days_remaining": cov.days_remaining,
+                "discharge_ready": case.treatment.discharge_ready,
+                "discharged_at": case.treatment.discharged_at.isoformat() if case.treatment.discharged_at else None,
+            },
+            "police": {
+                "status": police_status,
+                "edar_id": case.police.edar_id,
+                "station_name": case.police.station_name,
+                "officer_name": case.police.officer_name or case.police.assigned_officer,
+                "remaining_hours": police_clk.remaining_hours if police_status in ("pending", "info_requested") else None,
+                "transferred_to": case.police.transferred_to,
+                "decision_reason": case.police.decision_reason,
+            },
+            "claim": {
+                "claim_id": case.claim.claim_id,
+                "status": case.claim.status,
+                "claimed_inr": case.claim.claimed_inr,
+                "approved_inr": case.claim.approved_inr,
+                "eligible_to_submit": claim_elig.eligible,
+                "sha_remaining_days": round(sha_clk.remaining_hours / 24, 1)
+                if case.claim.status == "submitted"
+                else None,
+            },
+            "good_samaritan_rahveer": {
+                "helper_name": case.good_samaritan.bystander_name,
+                "status": case.good_samaritan.status,
+                "reward_amount_inr": case.good_samaritan.reward_amount_inr,
+                "hospital_certificate_id": case.good_samaritan.hospital_certificate_id,
+                "police_certificate_id": case.good_samaritan.police_certificate_id,
+                "eligibility": gs_elig,
+            },
+            "compensation_routes": [r.model_dump(mode="json") for r in routes],
+            "citations": [
+                "PM-RAHAT Cashless Treatment Scheme Guidelines §3-§4",
+                "MoRTH Rah-Veer Scheme Guidelines 2025 §7",
+            ],
+        }
 
     # ------------------------------------------------------------------
     # State-Mutating Tools WITH Read-Back Confirmation Gate
@@ -833,12 +1008,21 @@ class CaseToolkit:
 
     async def _execute_discharge_and_bill(self, case: AccidentCase, params: dict[str, Any]) -> dict[str, Any]:
         bill = int(params["final_bill_inr"])
-        case.treatment.spend_inr = bill
-        case.claim.claimed_inr = bill
+        total, items, summary = _build_random_discharge_package(case, target_total_inr=bill)
+        case.treatment.spend_inr = total
+        case.claim.claimed_inr = total
         case.treatment.discharge_ready = True
         case.treatment.discharged_at = utc_now()
+        if not case.treatment.final_bill_items:
+            case.treatment.final_bill_items = items
+        if not case.treatment.discharge_summary_text:
+            case.treatment.discharge_summary_text = summary
         case.claim.itemized_bills_attached = bool(params.get("attach_bills", True))
         case.claim.discharge_summary_attached = bool(params.get("attach_discharge_summary", True))
+        if case.claim.itemized_bills_attached and not case.claim.itemized_bill_id:
+            case.claim.itemized_bill_id = f"BILL-{uuid.uuid4().hex[:6].upper()}"
+        if case.claim.discharge_summary_attached and not case.claim.discharge_summary_id:
+            case.claim.discharge_summary_id = f"DSUM-{uuid.uuid4().hex[:6].upper()}"
         if params.get("issue_hospital_gs_cert") or case.good_samaritan.bystander_name:
             case.good_samaritan.hospital_certificate_id = (
                 case.good_samaritan.hospital_certificate_id or f"CERT-HOSP-{case.case_id[-4:]}"
@@ -847,18 +1031,18 @@ class CaseToolkit:
             case,
             RoleAgent.DESK_COPILOT,
             "finalize_discharge_and_bill",
-            f"Discharge & final bill recorded on TMS 2.0 ({case.treatment.pm_rahat_tx_id}) for ₹{bill:,}; ready for billing claim submission.",
+            f"Discharge & final bill recorded on TMS 2.0 ({case.treatment.pm_rahat_tx_id}) for ₹{total:,}; ready for billing claim submission.",
             confirmed=True,
             citations=["NHA SHA Claim Settlement SOP §6.1-§6.3"],
         )
         handoff, _ = build_a2a_handoff(
             case,
             RoleAgent.DESK_COPILOT,
-            RoleAgent.CLAIM_FAMILY,
+            RoleAgent.CLAIM_BILLING,
             "Patient discharged and final bill ready for SHA claim submission",
             {
                 "tx_id": case.treatment.pm_rahat_tx_id,
-                "claimed_inr": bill,
+                "claimed_inr": total,
                 "bills_attached": case.claim.itemized_bills_attached,
                 "discharge_summary_attached": case.claim.discharge_summary_attached,
             },
@@ -867,9 +1051,50 @@ class CaseToolkit:
         return {
             "status": "executed",
             "simulated_system": "TMS 2.0",
-            "claimed_inr": bill,
+            "claimed_inr": total,
             "discharge_ready": True,
+            "discharge_summary_id": case.claim.discharge_summary_id,
+            "itemized_bill_id": case.claim.itemized_bill_id,
+            "discharge_summary_text": case.treatment.discharge_summary_text,
+            "final_bill_items": [i.model_dump(mode="json") for i in case.treatment.final_bill_items],
             "handoff": handoff.model_dump(mode="json"),
+        }
+
+    async def generate_dummy_discharge(
+        self,
+        case_id: str,
+        actor_role: RoleAgent = RoleAgent.CLAIM_BILLING,
+    ) -> dict[str, Any]:
+        """Generate a randomized dummy discharge summary, itemized final bill, and attach claim docs for demo/testing."""
+        case = await self._get_or_create_case(case_id)
+        total, items, summary = _build_random_discharge_package(case, target_total_inr=None)
+        case.treatment.spend_inr = total
+        case.treatment.discharge_ready = True
+        case.treatment.discharged_at = utc_now()
+        case.treatment.final_bill_items = items
+        case.treatment.discharge_summary_text = summary
+        case.claim.claimed_inr = total
+        case.claim.itemized_bills_attached = True
+        case.claim.discharge_summary_attached = True
+        case.claim.itemized_bill_id = f"BILL-{uuid.uuid4().hex[:6].upper()}"
+        case.claim.discharge_summary_id = f"DSUM-{uuid.uuid4().hex[:6].upper()}"
+        self._add_audit(
+            case,
+            actor_role,
+            "dummy_discharge_generated",
+            f"Generated dummy discharge summary ({case.claim.discharge_summary_id}) and itemized final bill ({case.claim.itemized_bill_id}) for ₹{total:,}.",
+            confirmed=True,
+            citations=["NHA SHA Claim Settlement SOP §6.1-§6.3"],
+        )
+        await self.repo.save_case(case)
+        return {
+            "status": "generated",
+            "simulated_system": "TMS 2.0 (dummy discharge generator)",
+            "final_bill_inr": total,
+            "discharge_summary_id": case.claim.discharge_summary_id,
+            "itemized_bill_id": case.claim.itemized_bill_id,
+            "discharge_summary_text": summary,
+            "final_bill_items": [i.model_dump(mode="json") for i in items],
         }
 
     async def request_or_execute_submit_claim(
@@ -912,14 +1137,14 @@ class CaseToolkit:
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
                 case_id=case.case_id,
                 tool_name="submit_sha_claim",
-                actor_role=RoleAgent.CLAIM_FAMILY,
+                actor_role=RoleAgent.CLAIM_BILLING,
                 readback_text=readback,
                 parameters=params,
             )
-            self._replace_pending(case, RoleAgent.CLAIM_FAMILY, "submit_sha_claim", pending)
+            self._replace_pending(case, RoleAgent.CLAIM_BILLING, "submit_sha_claim", pending)
             self._add_audit(
                 case,
-                RoleAgent.CLAIM_FAMILY,
+                RoleAgent.CLAIM_BILLING,
                 "readback_requested_submit_claim",
                 readback,
                 confirmed=False,
@@ -951,16 +1176,28 @@ class CaseToolkit:
             }
         self._add_audit(
             case,
-            RoleAgent.CLAIM_FAMILY,
+            RoleAgent.CLAIM_BILLING,
             "submit_sha_claim",
             f"Submitted claim {res.claim_id} on TMS 2.0 ({res.sha_reference_id}) for ₹{res.reimbursable_inr:,}; "
             f"the State Health Agency reviews it (status: {res.status}).",
             confirmed=True,
             citations=res.eligibility.citations,
         )
+        handoff, _ = build_a2a_handoff(
+            case,
+            RoleAgent.CLAIM_BILLING,
+            RoleAgent.FAMILY_SUPPORT,
+            "PM-RAHAT claim submitted; guide family on compensation & Rah-Veer award",
+            {"claim_id": res.claim_id, "reimbursable_inr": res.reimbursable_inr},
+        )
         await self.repo.save_case(case)
-        return {"status": "executed", "simulated_system": "TMS 2.0 → State Health Agency", **res.model_dump(mode="json"),
-                "stage": case.stage.value}
+        return {
+            "status": "executed",
+            "simulated_system": "TMS 2.0 → State Health Agency",
+            **res.model_dump(mode="json"),
+            "stage": case.stage.value,
+            "handoff": handoff.model_dump(mode="json"),
+        }
 
     async def handoff_to_doctor(self, case_id: str, doctor_name: str = "Dr. On-Duty Trauma") -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
@@ -1003,11 +1240,11 @@ class CaseToolkit:
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
                 case_id=case.case_id,
                 tool_name="file_good_samaritan_reward",
-                actor_role=RoleAgent.CLAIM_FAMILY,
+                actor_role=RoleAgent.FAMILY_SUPPORT,
                 readback_text=readback,
                 parameters=params,
             )
-            self._replace_pending(case, RoleAgent.CLAIM_FAMILY, "file_good_samaritan_reward", pending)
+            self._replace_pending(case, RoleAgent.FAMILY_SUPPORT, "file_good_samaritan_reward", pending)
             await self.repo.save_case(case)
             return {
                 "status": "awaiting_confirmation",
@@ -1015,6 +1252,166 @@ class CaseToolkit:
                 "readback_text": readback,
             }
         return await self._execute_good_samaritan_reward(case, params)
+
+    async def request_or_execute_update_patient_details(
+        self,
+        case_id: str,
+        patient_name: str | None = None,
+        age: int | None = None,
+        age_is_estimate: bool | None = None,
+        gender: str | None = None,
+        family_phone: str | None = None,
+        family_language: str | None = None,
+        has_pmjay: bool | None = None,
+        has_private_insurance: bool | None = None,
+        confirm_immediately: bool = False,
+    ) -> dict[str, Any]:
+        """Update the patient's name and personal details on the case (read-back + 'haan' gate)."""
+        case = await self._get_or_create_case(case_id)
+
+        raw_name = (patient_name or "").strip()
+        unknown_words = ("unknown", "unidentified", "pata nahi", "nahi pata", "anjaan", "not known")
+        clean_name = raw_name if raw_name and not any(w in raw_name.lower() for w in unknown_words) else None
+        clean_gender = (gender or "").strip() or None
+        clean_phone = (family_phone or "").strip() or None
+
+        lang: LanguageCode | None = None
+        if family_language is not None and family_language.strip():
+            lang = _known_language(family_language)
+            if lang is None:
+                return {
+                    "status": "needs_information",
+                    "message": (
+                        f"'{family_language}' is not a supported family language. "
+                        "Use Hindi, Tamil, Hinglish, Bhojpuri, or English."
+                    ),
+                }
+
+        if age is not None and age <= 0:
+            return {"status": "needs_information", "message": "Age must be a positive number."}
+
+        if (
+            clean_name is None
+            and age is None
+            and age_is_estimate is None
+            and clean_gender is None
+            and clean_phone is None
+            and lang is None
+            and has_pmjay is None
+            and has_private_insurance is None
+        ):
+            return {
+                "status": "needs_information",
+                "message": "Ask the family which details to update (name, age, gender, phone, language, or insurance).",
+            }
+
+        params = {
+            "patient_name": clean_name,
+            "age": age,
+            "age_is_estimate": age_is_estimate,
+            "gender": clean_gender,
+            "family_phone": clean_phone,
+            "family_language": lang.value if lang else None,
+            "has_pmjay": has_pmjay,
+            "has_private_insurance": has_private_insurance,
+        }
+        if not confirm_immediately:
+            parts: list[str] = []
+            if clean_name:
+                parts.append(f"name {clean_name} (identified)")
+            if age is not None:
+                est = "about " if age_is_estimate else ""
+                parts.append(f"age {est}{age}")
+            if clean_gender:
+                parts.append(f"gender {clean_gender}")
+            if clean_phone:
+                parts.append(f"family phone {clean_phone}")
+            if lang is not None:
+                parts.append(f"family language {LANGUAGE_NAMES[lang]}")
+            if has_pmjay is not None:
+                parts.append("PM-JAY cover: yes" if has_pmjay else "PM-JAY cover: no")
+            if has_private_insurance is not None:
+                parts.append("private insurance: yes" if has_private_insurance else "private insurance: no")
+            readback = (
+                f"Read-back: Update patient record on {case.case_id} with {', '.join(parts)}. "
+                "Say 'haan' to save."
+            )
+            pending = PendingAction(
+                action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
+                case_id=case.case_id,
+                tool_name="update_patient_details",
+                actor_role=RoleAgent.FAMILY_SUPPORT,
+                readback_text=readback,
+                parameters=params,
+            )
+            self._replace_pending(case, RoleAgent.FAMILY_SUPPORT, "update_patient_details", pending)
+            self._add_audit(
+                case,
+                RoleAgent.FAMILY_SUPPORT,
+                "readback_requested_update_patient_details",
+                readback,
+                confirmed=False,
+            )
+            await self.repo.save_case(case)
+            return {
+                "status": "awaiting_confirmation",
+                "action_id": pending.action_id,
+                "readback_text": readback,
+            }
+        return await self._execute_update_patient_details(case, params)
+
+    async def _execute_update_patient_details(
+        self,
+        case: AccidentCase,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        updated_fields: list[str] = []
+        if params.get("patient_name"):
+            case.patient.name = params["patient_name"]
+            case.patient.identity_status = "identified"
+            updated_fields.append(f"name={case.patient.name}")
+        if params.get("age") is not None:
+            case.patient.age = int(params["age"])
+            if params.get("age_is_estimate") is not None:
+                case.patient.age_is_estimate = bool(params["age_is_estimate"])
+            else:
+                case.patient.age_is_estimate = False
+            updated_fields.append(f"age={case.patient.age}")
+        elif params.get("age_is_estimate") is not None:
+            case.patient.age_is_estimate = bool(params["age_is_estimate"])
+        if params.get("gender"):
+            case.patient.gender = params["gender"]
+            updated_fields.append(f"gender={case.patient.gender}")
+        if params.get("family_phone"):
+            case.patient.family_phone = params["family_phone"]
+            updated_fields.append(f"family_phone={case.patient.family_phone}")
+        if params.get("family_language"):
+            lang = _parse_language(params["family_language"])
+            case.patient.family_language = lang
+            if case.treatment.no_deposit_notified_family:
+                case.treatment.family_notice_language = lang
+            updated_fields.append(f"family_language={LANGUAGE_NAMES[lang]}")
+        if params.get("has_pmjay") is not None:
+            case.patient.has_pmjay = bool(params["has_pmjay"])
+            updated_fields.append(f"has_pmjay={case.patient.has_pmjay}")
+        if params.get("has_private_insurance") is not None:
+            case.patient.has_private_insurance = bool(params["has_private_insurance"])
+            updated_fields.append(f"has_private_insurance={case.patient.has_private_insurance}")
+
+        self._add_audit(
+            case,
+            RoleAgent.FAMILY_SUPPORT,
+            "update_patient_details",
+            f"Updated patient details ({', '.join(updated_fields)}).",
+            confirmed=True,
+        )
+        await self.repo.save_case(case)
+        return {
+            "status": "executed",
+            "simulated_system": "TMS 2.0",
+            "patient": case.patient.model_dump(mode="json"),
+            "updated_fields": updated_fields,
+        }
 
     async def _execute_good_samaritan_reward(
         self,
@@ -1028,7 +1425,7 @@ class CaseToolkit:
         case.good_samaritan.filed_at = utc_now()
         self._add_audit(
             case,
-            RoleAgent.CLAIM_FAMILY,
+            RoleAgent.FAMILY_SUPPORT,
             "file_good_samaritan_reward",
             f"Recorded {case.good_samaritan.bystander_name} as the helper and sent the details to the police for "
             "the District Magistrate's appraisal committee (₹25,000 Rah-Veer award).",
@@ -1088,6 +1485,8 @@ class CaseToolkit:
             res = await self._execute_submit_claim(case, target.parameters)
         elif target.tool_name == "file_good_samaritan_reward":
             res = await self._execute_good_samaritan_reward(case, target.parameters)
+        elif target.tool_name == "update_patient_details":
+            res = await self._execute_update_patient_details(case, target.parameters)
         else:
             res = {"status": "unsupported_tool", "tool_name": target.tool_name}
 

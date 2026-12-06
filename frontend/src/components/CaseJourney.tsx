@@ -5,7 +5,7 @@ import { GoldenHourClock } from "./GoldenHourClock";
 import type { CaseDetailResponse } from "../types";
 import { journeySteps, patientLabel, type StepState } from "./caseStatus";
 
-export type JourneyTab = "bystander" | "desk" | "police" | "claim";
+export type JourneyTab = "bystander" | "desk" | "police" | "claim" | "family";
 
 /** The one accident case, stage by stage. Every role works on this same case. A stage that has just
  *  been completed by an agent lights up, so the rescue is seen moving. */

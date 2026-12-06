@@ -36,7 +36,7 @@ def test_rest_lifecycle_and_dashboard(tmp_path: Path) -> None:
 
         agents = client.get("/api/agents")
         assert agents.status_code == 200
-        assert len(agents.json()["agents"]) == 5
+        assert len(agents.json()["agents"]) == 6
 
         funnel = client.get("/api/dashboard/funnel?district=Lucknow")
         assert funnel.status_code == 200
@@ -193,7 +193,9 @@ def test_sample_cases_follow_the_police_window_rule_and_reset(tmp_path: Path) ->
 
     app = create_app(db_path=tmp_path / "reset.db", seed=True)
     with TestClient(app) as client:
-        new_id = client.post("/api/cases", json={"district": "Lucknow"}).json()["case"]["case_id"]
+        new_case = client.post("/api/cases", json={"district": "Lucknow"}).json()["case"]
+        assert new_case["patient"]["crash_location"] == ""
+        new_id = new_case["case_id"]
         client.post("/api/cases/CASE-TX-0098/advance-clock", json={"police_hours_elapsed": 30})
         assert client.get("/api/cases/CASE-TX-0098").json()["police_status"] == "timed_out"
         assert client.post("/api/demo/reset-cases").json()["reset"] == len(build_seed_cases())
@@ -206,6 +208,7 @@ class _FakeLiveSession:
         self.messages = messages
         self.then_wait = then_wait
         self.sent: list[str] = []
+        self.tool_responses: list[dict] = []
 
     async def receive(self):
         import asyncio
@@ -223,7 +226,9 @@ class _FakeLiveSession:
         pass
 
     async def send_tool_response(self, function_responses=None) -> None:
-        pass
+        if function_responses:
+            for fr in function_responses:
+                self.tool_responses.append({"name": fr.name, "response": fr.response})
 
 
 class _FakeLiveClient:
@@ -340,14 +345,185 @@ def test_admit_endpoint_and_full_claim_settlement(tmp_path: Path) -> None:
         client.post(f"/api/cases/{cid}/turn", json={"role": "police_caller", "text": "Verified, accept kar do"})
         client.post(f"/api/cases/{cid}/turn", json={"role": "police_caller", "text": "Haan"})
 
-        # Discharge & final bill + confirm
+        # Generate dummy discharge & summary via demo endpoint
+        dummy = client.post(f"/api/cases/{cid}/demo/dummy-discharge")
+        assert dummy.status_code == 200
+        d_json = dummy.json()["case"]
+        assert d_json["treatment"]["discharge_ready"] is True
+        assert d_json["treatment"]["discharge_summary_text"]
+        assert len(d_json["treatment"]["final_bill_items"]) >= 4
+        assert d_json["claim"]["itemized_bills_attached"] is True
+        assert d_json["claim"]["discharge_summary_attached"] is True
+
+        # Discharge & final bill + confirm (explicit amount)
         client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Finalize discharge and bill for 52000"})
         client.post(f"/api/cases/{cid}/turn", json={"role": "desk_copilot", "text": "Haan"})
 
         # Submit claim + confirm + SHA settle
-        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_family", "text": "Check and submit claim"})
-        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_family", "text": "Haan"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_billing", "text": "Check and submit claim"})
+        client.post(f"/api/cases/{cid}/turn", json={"role": "claim_billing", "text": "Haan"})
         settled = client.post(f"/api/cases/{cid}/demo/settle-claim")
         assert settled.status_code == 200
         assert settled.json()["case"]["claim"]["status"] == "settled"
         assert settled.json()["case"]["stage"] == "claim_settled"
+
+
+def test_live_gateway_blocks_same_turn_self_confirmation_and_allows_next_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from google.genai import types
+
+    from golden_hour_saathi.voice.live_gateway import LiveVoiceGateway
+
+    fake = _FakeLiveClient()
+    fake.sessions[0] = _FakeLiveSession(
+        [
+            # 1) Same batch: register_patient_on_tms + confirm_pending_action -> second must be blocked
+            types.LiveServerMessage(
+                tool_call=types.LiveServerToolCall(
+                    function_calls=[
+                        types.FunctionCall(
+                            id="fc-1",
+                            name="register_patient_on_tms",
+                            args={"patient_name": "Ramesh", "age": 35, "family_language": "hindi"},
+                        ),
+                        types.FunctionCall(
+                            id="fc-2",
+                            name="confirm_pending_action",
+                            args={},
+                        ),
+                    ]
+                )
+            ),
+            # 2) Same turn before any readback/turn_complete or user speech -> still blocked
+            types.LiveServerMessage(
+                tool_call=types.LiveServerToolCall(
+                    function_calls=[
+                        types.FunctionCall(
+                            id="fc-3",
+                            name="confirm_pending_action",
+                            args={},
+                        )
+                    ]
+                )
+            ),
+            # 3) Model reads back and finishes its turn, then next turn confirms
+            types.LiveServerMessage(
+                server_content=types.LiveServerContent(
+                    output_transcription=types.Transcription(text="Read-back: say haan"),
+                    turn_complete=True,
+                )
+            ),
+            types.LiveServerMessage(
+                tool_call=types.LiveServerToolCall(
+                    function_calls=[
+                        types.FunctionCall(
+                            id="fc-4",
+                            name="confirm_pending_action",
+                            args={},
+                        )
+                    ]
+                )
+            ),
+        ],
+        then_wait=True,
+    )
+    monkeypatch.setattr(LiveVoiceGateway, "_build_live_client", lambda self: fake)
+    app = create_app(db_path=tmp_path / "selfconfirm.db", seed=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/voice/desk_copilot/CASE-SELF-1") as ws:
+        assert ws.receive_json()["type"] == "session_ready"
+
+        # fc-1: awaiting_confirmation -> tool_call, pending_confirmation, case_updated
+        tc1 = ws.receive_json()
+        assert tc1["type"] == "tool_call" and tc1["name"] == "register_patient_on_tms"
+        assert tc1["status"] == "awaiting_confirmation"
+        pending = ws.receive_json()
+        assert pending["type"] == "pending_confirmation"
+        snap1 = ws.receive_json()
+        assert snap1["type"] == "case_updated"
+        assert snap1["case"]["treatment"]["pm_rahat_tx_id"] is None
+
+        # fc-2 (same batch): blocked with not_allowed, NO action_confirmed
+        tc2 = ws.receive_json()
+        assert tc2["type"] == "tool_call" and tc2["name"] == "confirm_pending_action"
+        assert tc2["status"] == "not_allowed"
+        snap2 = ws.receive_json()
+        assert snap2["type"] == "case_updated"
+        assert snap2["case"]["treatment"]["pm_rahat_tx_id"] is None
+
+        # fc-3 (same turn before readback/turn_complete): still blocked
+        tc3 = ws.receive_json()
+        assert tc3["type"] == "tool_call" and tc3["name"] == "confirm_pending_action"
+        assert tc3["status"] == "not_allowed"
+        snap3 = ws.receive_json()
+        assert snap3["type"] == "case_updated"
+        assert snap3["case"]["treatment"]["pm_rahat_tx_id"] is None
+
+        # Model speaks readback and completes turn
+        tx_readback = ws.receive_json()
+        assert tx_readback["type"] == "transcript" and tx_readback["speaker"] == "agent"
+
+        # fc-4 (after readback + turn_complete): allowed and executed
+        tc4 = ws.receive_json()
+        assert tc4["type"] == "tool_call" and tc4["name"] == "confirm_pending_action"
+        assert tc4["status"] == "executed"
+        confirmed = ws.receive_json()
+        assert confirmed["type"] == "action_confirmed"
+        assert confirmed["result"]["tx_id"].startswith("TX-")
+        handoff = ws.receive_json()
+        assert handoff["type"] == "a2a_handoff"
+        snap4 = ws.receive_json()
+        assert snap4["type"] == "case_updated"
+        assert snap4["case"]["treatment"]["pm_rahat_tx_id"].startswith("TX-")
+
+    assert [r["response"]["result"]["status"] for r in fake.sessions[0].tool_responses] == [
+        "awaiting_confirmation",
+        "not_allowed",
+        "not_allowed",
+        "executed",
+    ]
+
+
+def test_live_gateway_empty_turn_complete_does_not_bypass_self_confirm_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from google.genai import types
+
+    from golden_hour_saathi.voice.live_gateway import LiveVoiceGateway
+
+    fake = _FakeLiveClient()
+    fake.sessions[0] = _FakeLiveSession(
+        [
+            types.LiveServerMessage(
+                tool_call=types.LiveServerToolCall(
+                    function_calls=[
+                        types.FunctionCall(
+                            id="fc-1",
+                            name="call_112_with_caller",
+                            args={"location_query": "NH-44 Km 18", "what_happened": "bike crash"},
+                        )
+                    ]
+                )
+            ),
+            # Empty turn_complete (no model audio or output_transcription) must NOT unlock self-confirmation
+            types.LiveServerMessage(server_content=types.LiveServerContent(turn_complete=True)),
+            types.LiveServerMessage(
+                tool_call=types.LiveServerToolCall(
+                    function_calls=[types.FunctionCall(id="fc-2", name="confirm_pending_action", args={})]
+                )
+            ),
+        ],
+        then_wait=True,
+    )
+    monkeypatch.setattr(LiveVoiceGateway, "_build_live_client", lambda self: fake)
+    app = create_app(db_path=tmp_path / "emptyturn.db", seed=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/voice/bystander/CASE-EMPTY-1") as ws:
+        assert ws.receive_json()["type"] == "session_ready"
+        assert ws.receive_json()["status"] == "awaiting_confirmation"
+        assert ws.receive_json()["type"] == "pending_confirmation"
+        assert ws.receive_json()["type"] == "case_updated"
+        blocked = ws.receive_json()
+        assert blocked["type"] == "tool_call" and blocked["name"] == "confirm_pending_action"
+        assert blocked["status"] == "not_allowed"
+        snap = ws.receive_json()
+        assert snap["case"]["emergency_112_connected"] is False

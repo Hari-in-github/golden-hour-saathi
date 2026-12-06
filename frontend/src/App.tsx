@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { LayoutDashboard, Route } from "lucide-react";
 import { api } from "./api";
+import { TranscriptCacheProvider, useTranscriptCache } from "./audio/useVoiceSession";
 import { CaseJourney } from "./components/CaseJourney";
 import { Logo } from "./components/Logo";
 import { DetailsSwitch, useDetails } from "./components/details";
@@ -9,10 +10,10 @@ import { DashboardScreen } from "./screens/DashboardScreen";
 import { DeskCopilotScreen } from "./screens/DeskCopilotScreen";
 import type { AccidentCase, CaseDetailResponse, DashboardOverviewResponse } from "./types";
 
-type CaseTab = "bystander" | "desk" | "police" | "claim";
+type CaseTab = "bystander" | "desk" | "police" | "claim" | "family";
 type TabId = CaseTab | "dashboard";
 
-export function App() {
+function AppContent() {
   const [tab, setTabState] = useState<TabId>("bystander");
   // The case screen last open, so "This case" returns to it.
   const [lastCaseTab, setLastCaseTab] = useState<CaseTab>("bystander");
@@ -25,6 +26,7 @@ export function App() {
   const [overview, setOverview] = useState<DashboardOverviewResponse | null>(null);
   const [aiMode, setAiMode] = useState<string | null>(null); // unknown until the server answers: show nothing, not a false alarm
   const { show: showDetails } = useDetails();
+  const transcriptCache = useTranscriptCache();
 
   const refreshCase = useCallback(async (cid: string) => {
     try {
@@ -80,7 +82,6 @@ export function App() {
     const res = await api.createCase({
       district: "Lucknow",
       caller_language: "hi-en",
-      crash_location: "NH-44 Km 18",
       patient_name: "Unidentified patient",
     });
     setActiveCaseId(res.case.case_id);
@@ -91,6 +92,7 @@ export function App() {
 
   const handleResetDemo = async () => {
     await api.resetDemoCases();
+    transcriptCache?.clearTranscripts();
     await refreshCase(activeCaseId);
     refreshOverview();
   };
@@ -154,10 +156,18 @@ export function App() {
             onCaseUpdated={handleCaseUpdatedFromWs}
           />
         )}
-        {(tab === "desk" || tab === "police" || tab === "claim") && (
+        {(tab === "desk" || tab === "police" || tab === "claim" || tab === "family") && (
           <DeskCopilotScreen
             key={tab}
-            role={tab === "desk" ? "desk_copilot" : tab === "police" ? "police_caller" : "claim_family"}
+            role={
+              tab === "desk"
+                ? "desk_copilot"
+                : tab === "police"
+                  ? "police_caller"
+                  : tab === "claim"
+                    ? "claim_billing"
+                    : "family_support"
+            }
             caseDetail={caseDetail}
             onRefreshCase={refreshCase}
             onCaseUpdated={handleCaseUpdatedFromWs}
@@ -175,6 +185,14 @@ export function App() {
         )}
       </main>
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <TranscriptCacheProvider>
+      <AppContent />
+    </TranscriptCacheProvider>
   );
 }
 

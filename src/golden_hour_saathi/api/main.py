@@ -248,6 +248,17 @@ def create_app(db_path: Path | str | None = None, seed: bool = True) -> FastAPI:
         await _notify_dashboard(case_id)
         return _build_case_detail(case)
 
+    @application.post("/api/cases/{case_id}/demo/dummy-discharge", response_model=CaseDetailResponse)
+    async def generate_dummy_discharge(case_id: str) -> CaseDetailResponse:
+        """Demo helper: generate a randomized clinical discharge summary and itemized final bill."""
+        case = await repo.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} not found")
+        await orchestrator.toolkit.generate_dummy_discharge(case_id)
+        await _notify_dashboard(case_id)
+        updated = await repo.get_case(case_id) or case
+        return _build_case_detail(updated)
+
     @application.post("/api/cases/{case_id}/demo/settle-claim", response_model=CaseDetailResponse)
     async def settle_claim(case_id: str) -> CaseDetailResponse:
         """Demo control: the State Health Agency's own decision, which no agent makes."""

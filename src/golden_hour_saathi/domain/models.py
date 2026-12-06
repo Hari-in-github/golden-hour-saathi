@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def utc_now() -> datetime:
@@ -23,7 +23,8 @@ class RoleAgent(StrEnum):
     BYSTANDER = "bystander"
     DESK_COPILOT = "desk_copilot"
     POLICE_CALLER = "police_caller"
-    CLAIM_FAMILY = "claim_family"
+    CLAIM_BILLING = "claim_billing"
+    FAMILY_SUPPORT = "family_support"
     STAFF_COPILOT = "staff_copilot"
     SYSTEM = "system"
 
@@ -91,6 +92,12 @@ class PoliceRecord(BaseModel):
     escalated_at: datetime | None = None
 
 
+class BillLineItem(BaseModel):
+    item_name: str
+    category: str
+    amount_inr: int
+
+
 class TreatmentLedger(BaseModel):
     pm_rahat_tx_id: str | None = None
     registered_at: datetime | None = None
@@ -109,6 +116,8 @@ class TreatmentLedger(BaseModel):
     handover_plan: str | None = None
     discharge_ready: bool = False
     discharged_at: datetime | None = None
+    discharge_summary_text: str | None = None
+    final_bill_items: list[BillLineItem] = Field(default_factory=list)
 
 
 class ClaimPack(BaseModel):
@@ -118,6 +127,8 @@ class ClaimPack(BaseModel):
     approved_inr: int = 0
     itemized_bills_attached: bool = False
     discharge_summary_attached: bool = False
+    discharge_summary_id: str | None = None
+    itemized_bill_id: str | None = None
     police_confirmation_attached: bool = False
     flash_audit_summary: str | None = None
     validation_errors: list[str] = Field(default_factory=list)
@@ -152,6 +163,12 @@ class ConsentRecord(BaseModel):
     recorded_at: datetime = Field(default_factory=utc_now)
 
 
+def _normalize_legacy_role(value: Any) -> Any:
+    if value == "claim_family":
+        return RoleAgent.CLAIM_BILLING
+    return value
+
+
 class AuditEvent(BaseModel):
     event_id: str
     case_id: str
@@ -164,6 +181,11 @@ class AuditEvent(BaseModel):
     citations: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("actor_role", mode="before")
+    @classmethod
+    def _coerce_role(cls, v: Any) -> Any:
+        return _normalize_legacy_role(v)
+
 
 class PendingAction(BaseModel):
     action_id: str
@@ -174,6 +196,11 @@ class PendingAction(BaseModel):
     parameters: dict[str, Any]
     created_at: datetime = Field(default_factory=utc_now)
     confirmed: bool = False
+
+    @field_validator("actor_role", mode="before")
+    @classmethod
+    def _coerce_role(cls, v: Any) -> Any:
+        return _normalize_legacy_role(v)
 
 
 class ClockStatus(BaseModel):

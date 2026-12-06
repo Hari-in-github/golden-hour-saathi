@@ -70,15 +70,34 @@ def get_agent_registry() -> list[AgentCard]:
             capabilities=["edar_request_readout", "officer_decision_readback", "police_clock"],
         ),
         AgentCard(
-            agent_id="saathi-claim-family",
-            name="Claim & Family Agent",
-            role=RoleAgent.CLAIM_FAMILY,
+            agent_id="saathi-claim-billing",
+            name="Claim & Billing Agent",
+            role=RoleAgent.CLAIM_BILLING,
             description=(
-                "Checks claim packs against PM-RAHAT rules before billing submits them on TMS 2.0, guides "
-                "families on hit-and-run (₹2L/₹50k) or MACT, and explains the Rah-Veer award route."
+                "Checks claim packs, discharge summaries, and itemized bills against PM-RAHAT rules "
+                "before hospital billing submits them on TMS 2.0 to the State Health Agency."
             ),
-            languages=["hi", "ta", "hi-en", "en"],
-            capabilities=["claim_check", "tms_claim_submit", "hit_and_run_mact", "rahveer_award_route"],
+            languages=["en", "hi-en", "hi", "ta"],
+            capabilities=["claim_check", "discharge_summary_generator", "tms_claim_submit", "limit_tracker"],
+        ),
+        AgentCard(
+            agent_id="saathi-family-support",
+            name="Family Status & Rah-Veer Agent",
+            role=RoleAgent.FAMILY_SUPPORT,
+            description=(
+                "Informs accident victims' families in their own language of the current status of all case details "
+                "(patient, hospital, treatment cover, police eDAR, claim), updates patient identity and personal "
+                "details after 'haan', explains hit-and-run (₹2L/₹50k) or MACT compensation vs zero-deposit hospital "
+                "cover, and records consented helpers for the ₹25,000 Rah-Veer award."
+            ),
+            languages=["hi", "ta", "hi-en", "bho", "en"],
+            capabilities=[
+                "case_status_briefing",
+                "patient_identity_update",
+                "hit_and_run_mact",
+                "rahveer_award_route",
+                "family_language_guidance",
+            ],
         ),
         AgentCard(
             agent_id="saathi-staff-copilot",

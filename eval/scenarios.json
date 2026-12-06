@@ -66,16 +66,16 @@
         "language": "en",
         "user_text": "Haan",
         "expect_contains": ["Discharge recorded", "45,000"],
-        "expect_handoff_to": "claim_family"
+        "expect_handoff_to": "claim_billing"
       },
       {
-        "role": "claim_family",
+        "role": "claim_billing",
         "language": "en",
         "user_text": "Check and submit PM-RAHAT claim",
         "expect_pending_confirmation": true
       },
       {
-        "role": "claim_family",
+        "role": "claim_billing",
         "language": "en",
         "user_text": "Yes confirm",
         "expect_contains": ["Submitted on TMS 2.0", "CLM-"]
@@ -112,7 +112,7 @@
     "is_hit_and_run": true,
     "steps": [
       {
-        "role": "claim_family",
+        "role": "family_support",
         "language": "hi",
         "user_text": "Hit and run case mein family ko kya compensation milega?",
         "expect_contains": ["50,000", "Form I"],

@@ -25,7 +25,7 @@ class CreateCaseRequest(BaseModel):
     case_id: str | None = None
     district: str = "Lucknow"
     caller_language: LanguageCode = LanguageCode.HINGLISH
-    crash_location: str = "NH-44 Km 18"
+    crash_location: str = ""
     patient_name: str = "Unidentified patient"
     is_hit_and_run: bool = False
     family_language: LanguageCode | None = None

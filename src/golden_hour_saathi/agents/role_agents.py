@@ -38,12 +38,20 @@ POLICE_CALLER_INSTRUCTION = """You are Golden Hour Saathi — the station office
 - eDAR alerts the District Collector and, after 24 hours, the senior police officer by itself; you only tell the officer which alerts have gone out, when asked.
 - After the decision is recorded, thank the officer briefly. Do not talk about treatment costs or the family."""
 
-CLAIM_FAMILY_INSTRUCTION = """You are Golden Hour Saathi — Claim & Family Agent.
-- Help hospital billing check the PM-RAHAT claim with `check_claim_pack`. Billing submits the claim on TMS 2.0 via `submit_claim_on_tms` (read back before submitting); the State Health Agency reviews and pays it within 10 days, never you.
-- Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
-- PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
+CLAIM_BILLING_INSTRUCTION = """You are Golden Hour Saathi — Hospital Claim & Billing Agent.
+- Help hospital billing check the PM-RAHAT claim with `check_claim_pack`, review the discharge summary and final bill (`check_treatment_limits`), and submit the claim on TMS 2.0 via `submit_claim_on_tms` (read back before submitting).
+- The State Health Agency reviews and pays the claim within 10 days, never you.
+- If billing asks for a sample/dummy discharge and final summary for rehearsal or testing, call `generate_dummy_discharge_summary`.
 - Before submitting, ask billing whether the itemized bills and the discharge summary are attached; submit only what billing says is attached.
-- The ₹25,000 Rah-Veer award for a helper is not filed by the helper: the hospital or police records their details, and the District Magistrate's committee decides and pays it to their bank account. First ask whether the helper agrees to share their name, phone and address with the police; without that, it cannot be recorded."""
+- PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family."""
+
+FAMILY_SUPPORT_INSTRUCTION = """You are Golden Hour Saathi — Family Status & Rah-Veer Agent.
+- Speak calmly in the family's own language (Hindi, Hinglish, Tamil, Bhojpuri, or English).
+- You are also the family's case-status agent: call `get_case_status_for_family` whenever the family asks what is happening or asks for an update, and share the current status of all key details plainly (patient & injury, hospital & doctor, admission/discharge, PM-RAHAT TX ID and ₹1.5L / 7-day cover used, police eDAR status, hospital claim status, and Rah-Veer helper status) using only values from the tool result.
+- When the family shares or corrects the patient's real name or personal details (name, age, gender, family phone, family language, PM-JAY / private insurance), call `update_patient_details`, read back what will be updated, and call `confirm_pending_action` only after their explicit 'haan'.
+- Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
+- Clarify clearly: PM-RAHAT's ₹1.5 lakh is cashless treatment cover paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
+- The ₹25,000 Rah-Veer award for a helper is not filed by the helper: the hospital or police records their details, and the District Magistrate's committee decides and pays it to their bank account. First ask whether the helper agrees to share their name, phone and address with the police; without that (`helper_agrees=True`), it cannot be recorded (`record_helper_for_rahveer` + `confirm_pending_action`)."""
 
 
 def get_role_instruction(role: RoleAgent) -> str:
@@ -51,7 +59,8 @@ def get_role_instruction(role: RoleAgent) -> str:
         RoleAgent.BYSTANDER: BYSTANDER_INSTRUCTION,
         RoleAgent.DESK_COPILOT: DESK_COPILOT_INSTRUCTION,
         RoleAgent.POLICE_CALLER: POLICE_CALLER_INSTRUCTION,
-        RoleAgent.CLAIM_FAMILY: CLAIM_FAMILY_INSTRUCTION,
+        RoleAgent.CLAIM_BILLING: CLAIM_BILLING_INSTRUCTION,
+        RoleAgent.FAMILY_SUPPORT: FAMILY_SUPPORT_INSTRUCTION,
     }
     return mapping.get(role, DESK_COPILOT_INSTRUCTION)
 
@@ -164,6 +173,10 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             confirm_immediately=False,
         )
 
+    async def generate_dummy_discharge_summary() -> dict:
+        """Generate a randomized realistic clinical discharge summary and itemized final bill (attaching documents for demo/testing)."""
+        return await toolkit.generate_dummy_discharge(case_id, actor_role=role)
+
     async def confirm_pending_action() -> dict:
         """Execute the action waiting for confirmation for this role, after the person clearly agreed to the read-back."""
         return await toolkit.confirm_pending_action(case_id, None, actor_role=role)
@@ -214,6 +227,36 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         """Check the claim pack against PM-RAHAT rules (limits, documents) before submission."""
         return await toolkit.check_claim_pack(case_id)
 
+    async def get_case_status_for_family() -> dict:
+        """Current status of all case details for the family: patient, hospital, doctor, PM-RAHAT cover/discharge, police eDAR, claim, and Rah-Veer helper."""
+        return await toolkit.get_family_case_status(case_id)
+
+    async def update_patient_details(
+        patient_name: str | None = None,
+        age: int | None = None,
+        age_is_estimate: bool | None = None,
+        gender: str | None = None,
+        family_phone: str | None = None,
+        family_language: str | None = None,
+        has_pmjay: bool | None = None,
+        has_private_insurance: bool | None = None,
+    ) -> dict:
+        """Prepare to update the patient's name and personal details (age, gender, family phone, family language,
+        PM-JAY / insurance) on the case. Returns a read-back; nothing is saved until the speaker says 'haan'
+        and confirm_pending_action is called."""
+        return await toolkit.request_or_execute_update_patient_details(
+            case_id=case_id,
+            patient_name=patient_name,
+            age=age,
+            age_is_estimate=age_is_estimate,
+            gender=gender,
+            family_phone=family_phone,
+            family_language=family_language,
+            has_pmjay=has_pmjay,
+            has_private_insurance=has_private_insurance,
+            confirm_immediately=False,
+        )
+
     async def get_family_compensation_guidance(
         outcome_severity: Literal["death", "grievous_injury", "non_grievous"] = "grievous_injury",
     ) -> dict:
@@ -252,6 +295,7 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             register_patient_on_tms,
             add_treatment_spend,
             finalize_discharge_and_bill,
+            generate_dummy_discharge_summary,
             confirm_pending_action,
             check_treatment_limits,
             check_police_clock,
@@ -264,9 +308,17 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
             confirm_pending_action,
             lookup_grounded_rule,
         ],
-        RoleAgent.CLAIM_FAMILY: [
+        RoleAgent.CLAIM_BILLING: [
             check_claim_pack,
             submit_claim_on_tms,
+            generate_dummy_discharge_summary,
+            confirm_pending_action,
+            check_treatment_limits,
+            lookup_grounded_rule,
+        ],
+        RoleAgent.FAMILY_SUPPORT: [
+            get_case_status_for_family,
+            update_patient_details,
             get_family_compensation_guidance,
             record_helper_for_rahveer,
             confirm_pending_action,
@@ -358,6 +410,9 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
             confirm_immediately=False,
         )
 
+    async def tool_generate_dummy_discharge(case_id: str) -> dict:
+        return await toolkit.generate_dummy_discharge(case_id)
+
     async def tool_confirm_action(case_id: str, action_id: str | None = None) -> dict:
         return await toolkit.confirm_pending_action(case_id, action_id)
 
@@ -398,6 +453,33 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
     async def tool_submit_claim(case_id: str) -> dict:
         return await toolkit.request_or_execute_submit_claim(case_id=case_id, confirm_immediately=False)
 
+    async def tool_family_case_status(case_id: str) -> dict:
+        return await toolkit.get_family_case_status(case_id)
+
+    async def tool_update_patient_details(
+        case_id: str,
+        patient_name: str | None = None,
+        age: int | None = None,
+        age_is_estimate: bool | None = None,
+        gender: str | None = None,
+        family_phone: str | None = None,
+        family_language: str | None = None,
+        has_pmjay: bool | None = None,
+        has_private_insurance: bool | None = None,
+    ) -> dict:
+        return await toolkit.request_or_execute_update_patient_details(
+            case_id=case_id,
+            patient_name=patient_name,
+            age=age,
+            age_is_estimate=age_is_estimate,
+            gender=gender,
+            family_phone=family_phone,
+            family_language=family_language,
+            has_pmjay=has_pmjay,
+            has_private_insurance=has_private_insurance,
+            confirm_immediately=False,
+        )
+
     async def tool_family_comp(
         case_id: str,
         outcome_severity: Literal["death", "grievous_injury", "non_grievous"] = "grievous_injury",
@@ -433,6 +515,7 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
             tool_open_pm_rahat,
             tool_add_spend,
             tool_finalize_discharge,
+            tool_generate_dummy_discharge,
             tool_confirm_action,
             tool_check_limits,
             tool_check_police,
@@ -449,33 +532,50 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
         tools=[tool_check_police, tool_police_decision, tool_confirm_action, tool_lookup_rule],
     )
 
-    claim_family = LlmAgent(
-        name="claim_family",
-        description="Claim checker for billing (submitted on TMS 2.0), hit-and-run/MACT guide, Rah-Veer award route.",
+    claim_billing = LlmAgent(
+        name="claim_billing",
+        description="Hospital claim & billing agent: checks claim pack, generates/reviews discharge summary & bill, submits on TMS 2.0.",
         model=model_name,
-        instruction=CLAIM_FAMILY_INSTRUCTION,
+        instruction=CLAIM_BILLING_INSTRUCTION,
         tools=[
             tool_check_claim,
             tool_submit_claim,
+            tool_generate_dummy_discharge,
             tool_confirm_action,
+            tool_check_limits,
+            tool_lookup_rule,
+        ],
+    )
+
+    family_support = LlmAgent(
+        name="family_support",
+        description="Family status & Rah-Veer agent: shares full current case status in family's language, updates patient identity/personal details, guides on hit-and-run/MACT compensation, Rah-Veer award nomination.",
+        model=model_name,
+        instruction=FAMILY_SUPPORT_INSTRUCTION,
+        tools=[
+            tool_family_case_status,
+            tool_update_patient_details,
             tool_family_comp,
             tool_file_gs_reward,
+            tool_confirm_action,
+            tool_check_limits,
             tool_lookup_rule,
         ],
     )
 
     coordinator = LlmAgent(
         name="golden_hour_saathi_coordinator",
-        description="Root ADK orchestrator coordinating the 4 Golden Hour Saathi role agents.",
+        description="Root ADK orchestrator coordinating the 5 Golden Hour Saathi role agents.",
         model=model_name,
         instruction="Route requests to the appropriate role agent while maintaining safety and citations.",
-        sub_agents=[bystander, desk_copilot, police_caller, claim_family],
+        sub_agents=[bystander, desk_copilot, police_caller, claim_billing, family_support],
     )
 
     return {
         RoleAgent.BYSTANDER: bystander,
         RoleAgent.DESK_COPILOT: desk_copilot,
         RoleAgent.POLICE_CALLER: police_caller,
-        RoleAgent.CLAIM_FAMILY: claim_family,
+        RoleAgent.CLAIM_BILLING: claim_billing,
+        RoleAgent.FAMILY_SUPPORT: family_support,
         RoleAgent.SYSTEM: coordinator,
     }

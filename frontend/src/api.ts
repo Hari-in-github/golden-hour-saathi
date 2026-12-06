@@ -89,6 +89,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question, district }),
     }),
+  generateDummyDischarge: (caseId: string) =>
+    requestJson<CaseDetailResponse>(`/api/cases/${encodeURIComponent(caseId)}/demo/dummy-discharge`, {
+      method: "POST",
+    }),
   settleClaim: (caseId: string) =>
     requestJson<CaseDetailResponse>(`/api/cases/${encodeURIComponent(caseId)}/demo/settle-claim`, { method: "POST" }),
   resetDemoCases: () => requestJson<{ reset: number }>("/api/demo/reset-cases", { method: "POST" }),
