@@ -40,7 +40,8 @@ CLAIM_FAMILY_INSTRUCTION = """You are Golden Hour Saathi — Claim & Family Agen
 - Help hospital billing check the PM-RAHAT claim with `check_claim_pack`. Billing submits the claim on TMS 2.0 (read back before submitting); the State Health Agency reviews and pays it, never you.
 - Help families understand Hit-and-Run compensation (₹2,00,000 death / ₹50,000 grievous hurt) or MACT tribunal claims via `get_family_compensation_guidance` with citations.
 - PM-RAHAT's ₹1.5 lakh is a treatment limit paid to the hospital, never cash to the family; compensation is a separate scheme. Never add the two amounts together.
-- The ₹25,000 Rah-Veer award for a helper is not filed by the helper: with their consent, the hospital or police records their details, and the District Magistrate's committee decides and pays it to their bank account."""
+- Before submitting, ask billing whether the itemized bills and the discharge summary are attached; submit only what billing says is attached.
+- The ₹25,000 Rah-Veer award for a helper is not filed by the helper: the hospital or police records their details, and the District Magistrate's committee decides and pays it to their bank account. First ask whether the helper agrees to share their name, phone and address with the police; without that, it cannot be recorded."""
 
 
 def get_role_instruction(role: RoleAgent) -> str:
@@ -165,15 +166,24 @@ def build_live_tools(toolkit: CaseToolkit, role: RoleAgent, case_id: str) -> lis
         """Check the claim pack against PM-RAHAT rules (limits, documents) before submission."""
         return await toolkit.check_claim_pack(case_id)
 
-    async def submit_claim_on_tms() -> dict:
+    async def submit_claim_on_tms(bills_attached: bool, discharge_summary_attached: bool) -> dict:
         """Prepare billing's submission of the PM-RAHAT claim on TMS 2.0, for the State Health Agency to review.
-        Returns a read-back; nothing is submitted until billing says 'haan' and confirm_pending_action is called."""
-        return await toolkit.request_or_execute_submit_claim(case_id=case_id, confirm_immediately=False)
+        Pass true for a document only when billing has said it is attached. Returns a read-back; nothing is
+        submitted until billing says 'haan' and confirm_pending_action is called."""
+        return await toolkit.request_or_execute_submit_claim(
+            case_id=case_id,
+            attach_bills=bills_attached,
+            attach_discharge_summary=discharge_summary_attached,
+            confirm_immediately=False,
+        )
 
-    async def record_helper_for_rahveer(helper_name: str, helper_phone: str = "") -> dict:
-        """With the helper's consent, prepare to record them as the Rah-Veer and send their details to the police
-        for the District Magistrate's committee, which decides the Rs 25,000 award. Returns a read-back."""
-        return await toolkit.file_good_samaritan_reward(case_id, helper_name, helper_phone, confirm_immediately=False)
+    async def record_helper_for_rahveer(helper_name: str, helper_agrees: bool, helper_phone: str = "") -> dict:
+        """Prepare to record the helper as the Rah-Veer and send their details to the police for the District
+        Magistrate's committee, which decides the Rs 25,000 award. helper_agrees is true only when billing has
+        said the helper agrees to share their details. Returns a read-back."""
+        return await toolkit.file_good_samaritan_reward(
+            case_id, helper_name, helper_phone, confirm_immediately=False, helper_consents=helper_agrees
+        )
 
     tools_by_role = {
         RoleAgent.BYSTANDER: [
@@ -284,12 +294,15 @@ def build_adk_agents(toolkit: CaseToolkit) -> dict[RoleAgent, LlmAgent]:
     ) -> dict:
         return await toolkit.get_family_compensation_guidance(case_id, outcome_severity)
 
-    async def tool_file_gs_reward(case_id: str, bystander_name: str, bystander_phone: str = "") -> dict:
+    async def tool_file_gs_reward(
+        case_id: str, bystander_name: str, helper_agrees: bool, bystander_phone: str = ""
+    ) -> dict:
         return await toolkit.file_good_samaritan_reward(
             case_id=case_id,
             bystander_name=bystander_name,
             bystander_phone=bystander_phone,
             confirm_immediately=False,
+            helper_consents=helper_agrees,
         )
 
     bystander = LlmAgent(

@@ -152,3 +152,19 @@ def test_telemetry_counts_only_real_live_turns() -> None:
     assert summary.live_turns == 3 and summary.timed_turns == 2
     assert summary.p50_latency_ms == 1600.0  # the 0 ms typed turn and the untimed turn are not in it
     assert summary.live_cases == 2 and summary.avg_cost_per_live_case_inr == 1.05
+
+
+async def test_claim_goes_only_with_documents_and_helper_only_with_consent(tmp_path: Path) -> None:
+    repo = SQLiteCaseRepository(tmp_path / "c.db")
+    await repo.init()
+    tools = {f.__name__: f for f in build_live_tools(CaseToolkit(repo), RoleAgent.CLAIM_FAMILY, "CASE-C1")}
+
+    held = await tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=False)
+    assert held["status"] == "needs_information" and held["missing"] == ["discharge summary"]
+    ready = await tools["submit_claim_on_tms"](bills_attached=True, discharge_summary_attached=True)
+    assert ready["status"] == "awaiting_confirmation" and "attached" in ready["readback_text"]
+
+    asked = await tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=False)
+    assert asked["status"] == "needs_information"
+    agreed = await tools["record_helper_for_rahveer"](helper_name="Arjun Verma", helper_agrees=True)
+    assert agreed["status"] == "awaiting_confirmation"

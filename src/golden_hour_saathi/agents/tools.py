@@ -595,10 +595,26 @@ class CaseToolkit:
             "attach_discharge_summary": attach_discharge_summary,
         }
         if not confirm_immediately:
+            # The documents are billing's to attach: the claim goes only with what billing says is attached.
+            missing = [
+                name
+                for name, attached in (
+                    ("itemized hospital bills", attach_bills or case.claim.itemized_bills_attached),
+                    ("discharge summary", attach_discharge_summary or case.claim.discharge_summary_attached),
+                )
+                if not attached
+            ]
+            if missing:
+                return {
+                    "status": "needs_information",
+                    "missing": missing,
+                    "message": "Not submitted. Billing has to attach: " + ", ".join(missing) + ".",
+                }
             amt = min(case.claim.claimed_inr or case.treatment.spend_inr, 150_000)
             readback = (
                 f"Read-back: Submit the PM-RAHAT claim for {case.treatment.pm_rahat_tx_id or case.case_id} "
-                f"of ₹{amt:,} on TMS 2.0, for the State Health Agency to review. Say 'haan' to submit."
+                f"of ₹{amt:,} on TMS 2.0, with the itemized bills and discharge summary attached, for the State "
+                "Health Agency to review. Say 'haan' to submit."
             )
             pending = PendingAction(
                 action_id=f"ACT-{uuid.uuid4().hex[:6].upper()}",
@@ -667,13 +683,21 @@ class CaseToolkit:
         bystander_name: str,
         bystander_phone: str = "",
         confirm_immediately: bool = False,
+        helper_consents: bool = False,
     ) -> dict[str, Any]:
         case = await self._get_or_create_case(case_id)
         params = {"bystander_name": bystander_name, "bystander_phone": bystander_phone}
+        if not confirm_immediately and not helper_consents:
+            # Rah-Veer guidelines: a helper who does not agree to share their details is not given the award.
+            return {
+                "status": "needs_information",
+                "message": "Not recorded. Ask whether the helper agrees to share their name, phone and address "
+                "with the police; the award is given only with their consent.",
+            }
         if not confirm_immediately:
             readback = (
-                f"Read-back: Record {bystander_name} as the helper (Rah-Veer) on case {case.case_id}, with their "
-                "consent, and send the details to the police. The District Magistrate's committee decides the "
+                f"Read-back: Record {bystander_name} as the helper (Rah-Veer) on case {case.case_id}, as they "
+                "agreed, and send their details to the police. The District Magistrate's committee decides the "
                 "₹25,000 award and pays it to their bank account. Say 'haan' to record."
             )
             pending = PendingAction(

@@ -56,9 +56,17 @@ const PLAIN: Record<string, (status: string | null) => string> = {
         : "Registered on TMS 2.0",
   get_edar_request: () => "Read the request in eDAR",
   submit_claim_on_tms: (s) =>
-    s === "awaiting_confirmation" ? "Ready to submit the claim on TMS 2.0: waiting for haan" : "Submitted the claim on TMS 2.0",
+    s === "awaiting_confirmation"
+      ? "Ready to submit the claim on TMS 2.0: waiting for haan"
+      : s === "needs_information"
+        ? "Not submitted: a document isn't attached yet"
+        : "Submitted the claim on TMS 2.0",
   record_helper_for_rahveer: (s) =>
-    s === "awaiting_confirmation" ? "Ready to record the helper: waiting for haan" : "Recorded the helper for the award",
+    s === "awaiting_confirmation"
+      ? "Ready to record the helper: waiting for haan"
+      : s === "needs_information"
+        ? "Not recorded: the helper has to agree first"
+        : "Recorded the helper for the award",
   get_first_aid_guidance: () => "Looked up approved first-aid steps",
   explain_good_samaritan_rights: () => "Looked up the helper's legal protection",
   lookup_grounded_rule: () => "Checked the scheme rules",

@@ -318,12 +318,13 @@ class AgentOrchestrator:
                     case_id=case.case_id,
                     bystander_name=case.good_samaritan.bystander_name or "Arjun Verma",
                     confirm_immediately=False,
+                    helper_consents=any(w in lower for w in ("agree", "consent", "raazi", "razi", "taiyar")),
                 )
                 tool_events.append(gs_res)
                 citations.append("MoRTH Rah-Veer Scheme Guidelines 2025 §7")
                 refreshed = await self.repo.get_case(case.case_id) or case
                 pending_action = next((a for a in reversed(refreshed.pending_actions) if not a.confirmed), None)
-                reply = gs_res["readback_text"]
+                reply = gs_res.get("readback_text") or gs_res["message"]
             elif any(w in lower for w in ("hit", "mact", "compensation", "family", "muawza")):
                 comp = await self.toolkit.get_family_compensation_guidance(case.case_id)
                 tool_events.append(comp)
