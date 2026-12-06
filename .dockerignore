@@ -1,0 +1,28 @@
+# What never goes into the image: keys, local settings, data and build leftovers.
+# The service authenticates on Cloud Run with its service account, never with a key file.
+.dockerignore
+.git
+.gitignore
+cred.json
+*credentials*.json
+*-key.json
+*.key
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[oc]
+data/
+eval/recordings/
+*.log
+.pytest_cache/
+.ruff_cache/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+*.pptx
+*.pdf
+*.wav
+benchmark.py
+live_test.py
+x.py
