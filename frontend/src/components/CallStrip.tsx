@@ -44,6 +44,8 @@ export function CallStrip({
   const state =
     mode === "connecting"
       ? { key: "idle", text: "Connecting the voice agent…" }
+      : mode === "reconnecting"
+        ? { key: "idle", text: "Reconnecting the voice agent…" }
       : mode !== "gemini_live"
         ? { key: "down", text: "Voice agent unavailable" }
         : speaking

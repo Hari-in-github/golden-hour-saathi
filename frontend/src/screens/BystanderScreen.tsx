@@ -67,7 +67,7 @@ export function BystanderScreen({ caseDetail, onCaseUpdated }: Props) {
         </div>
 
         <div className="phone-body">
-          <button className={`mic-btn big ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
+          <button className={`mic-btn big ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live" && !micActive}>
             {micActive ? <MicOff size={24} /> : <Mic size={24} />}
             {micActive ? "Listening… tap to stop" : "Tap to speak"}
           </button>

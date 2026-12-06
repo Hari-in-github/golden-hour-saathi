@@ -20,7 +20,9 @@ function base64ToInt16(b64: string): Int16Array {
   return new Int16Array(bytes.buffer);
 }
 
-export type VoiceMode = "connecting" | "gemini_live" | "simulator" | "error";
+const MAX_ATTEMPTS = 5;
+
+export type VoiceMode = "connecting" | "reconnecting" | "gemini_live" | "simulator" | "error";
 
 export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: (c: AccidentCase) => void) {
   const [status, setStatus] = useState<"connecting" | "ready" | "closed">("connecting");
@@ -88,30 +90,44 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${proto}//${window.location.host}/ws/voice/${role}/${encodeURIComponent(caseId)}`;
     setStatus("connecting");
+    setMode("connecting");
     setTranscripts([]);
     setPendingAction(null);
 
-    const ws = new WebSocket(wsUrl);
+    // The call survives a dropped connection: the page reopens it and keeps the transcript.
+    let disposed = false;
+    let attempts = 0;
+    let retryTimer: number | undefined;
+    let ws: WebSocket;
+    const addSystem = (text: string, extra: Partial<TranscriptItem> = {}) =>
+      setTranscripts((prev) => [
+        ...prev,
+        { id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), ...extra },
+      ]);
+
+    const open = () => {
+    ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as Record<string, unknown>;
       const type = msg.type as string;
-      const addSystem = (text: string, extra: Partial<TranscriptItem> = {}) =>
-        setTranscripts((prev) => [
-          ...prev,
-          { id: `${Date.now()}-${Math.random()}`, speaker: "system", text, timestamp: new Date().toLocaleTimeString(), ...extra },
-        ]);
       if (type === "session_ready") {
         setStatus("ready");
+        attempts = 0;
         const m = (msg.mode as VoiceMode) ?? "simulator";
         setMode(m);
         setModeDetail(m === "gemini_live" ? String(msg.model ?? "") : String(msg.reason ?? ""));
         if (m === "simulator") addSystem("Offline simulator: scripted replies, not Gemini", { detail: String(msg.reason ?? "") });
+      } else if (type === "session_reconnecting") {
+        // Gemini ended its connection; the server opens the next one on the same conversation.
+        stopPlayback();
+        setMode("reconnecting");
       } else if (type === "session_error") {
         setMode("error");
         setModeDetail(String(msg.message ?? ""));
-        addSystem(`Voice agent unavailable: ${msg.message ?? ""}`);
+        if (attempts === 0) addSystem(`Voice agent unavailable: ${msg.message ?? ""}`);
+        attempts = MAX_ATTEMPTS; // the server said why: do not keep retrying
       } else if (type === "latency") {
         setLastLatencyMs(msg.latency_ms as number);
       } else if (type === "tool_call") {
@@ -214,9 +230,24 @@ export function useVoiceSession(role: RoleAgent, caseId: string, onCaseUpdate?: 
       }
     };
 
-    ws.onclose = () => setStatus("closed");
+    ws.onclose = () => {
+      if (disposed) return;
+      setStatus("closed");
+      if (attempts >= MAX_ATTEMPTS) {
+        setMode("error");
+        return;
+      }
+      attempts += 1;
+      stopPlayback();
+      setMode("reconnecting");
+      retryTimer = window.setTimeout(open, Math.min(1000 * 2 ** (attempts - 1), 8000));
+    };
+    };
+    open();
 
     return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
       stopPlayback();
       ws.close();
       wsRef.current = null;

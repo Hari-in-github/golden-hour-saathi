@@ -11,8 +11,8 @@ export function VoiceModeBadge({ mode, detail }: { mode: VoiceMode; detail?: str
       </span>
     );
   }
-  if (mode === "connecting") {
-    return <span className="pill amber">Connecting…</span>;
+  if (mode === "connecting" || mode === "reconnecting") {
+    return <span className="pill amber">{mode === "reconnecting" ? "Reconnecting…" : "Connecting…"}</span>;
   }
   return (
     <span className="pill red" title={detail}>

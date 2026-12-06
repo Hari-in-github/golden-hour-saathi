@@ -193,3 +193,89 @@ def test_sample_cases_follow_the_police_window_rule_and_reset(tmp_path: Path) ->
         assert client.post("/api/demo/reset-cases").json()["reset"] == len(build_seed_cases())
         assert client.get("/api/cases/CASE-TX-0098").json()["police_status"] == "pending"
         assert client.get(f"/api/cases/{new_id}").status_code == 200
+
+
+class _FakeLiveSession:
+    def __init__(self, messages: list, then_wait: bool) -> None:
+        self.messages = messages
+        self.then_wait = then_wait
+        self.sent: list[str] = []
+
+    async def receive(self):
+        import asyncio
+
+        for m in self.messages:
+            yield m
+        self.messages = []
+        if self.then_wait:
+            await asyncio.Event().wait()
+
+    async def send_client_content(self, turns, turn_complete=True) -> None:
+        self.sent.append(turns.parts[0].text)
+
+    async def send_realtime_input(self, audio=None) -> None:
+        pass
+
+    async def send_tool_response(self, function_responses=None) -> None:
+        pass
+
+
+class _FakeLiveClient:
+    """Gemini Live stand-in: the first connection gives a resumption handle and then goes away."""
+
+    def __init__(self) -> None:
+        from google.genai import types
+
+        self.handles: list[str | None] = []
+        self.sessions = [
+            _FakeLiveSession(
+                [
+                    types.LiveServerMessage(
+                        session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                            new_handle="h1", resumable=True
+                        )
+                    ),
+                    types.LiveServerMessage(go_away=types.LiveServerGoAway()),
+                ],
+                then_wait=True,
+            ),
+            _FakeLiveSession([], then_wait=True),
+        ]
+        outer = self
+
+        class _Live:
+            def connect(self, model, config):
+                import contextlib
+
+                outer.handles.append(config.session_resumption.handle)
+                session = outer.sessions[len(outer.handles) - 1]
+
+                @contextlib.asynccontextmanager
+                async def cm():
+                    yield session
+
+                return cm()
+
+        class _Aio:
+            live = _Live()
+
+        self.aio = _Aio()
+
+
+def test_voice_session_reconnects_when_gemini_goes_away(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from golden_hour_saathi.voice.live_gateway import LiveVoiceGateway
+
+    fake = _FakeLiveClient()
+    monkeypatch.setattr(LiveVoiceGateway, "_build_live_client", lambda self: fake)
+    app = create_app(db_path=tmp_path / "resume.db", seed=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/voice/bystander/CASE-R") as ws:
+        first = ws.receive_json()
+        assert first["type"] == "session_ready" and first["resumed"] is False
+        assert ws.receive_json()["type"] == "session_reconnecting"
+        again = ws.receive_json()
+        assert again["type"] == "session_ready" and again["resumed"] is True
+        ws.send_json({"type": "user_text", "text": "Still there?"})
+        assert ws.receive_json()["speaker"] == "user"
+    # The second connection carried on the same conversation, and the line reached it.
+    assert fake.handles == [None, "h1"]
+    assert fake.sessions[1].sent == ["Still there?"]

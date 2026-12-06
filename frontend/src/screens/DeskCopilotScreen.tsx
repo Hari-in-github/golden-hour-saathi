@@ -137,7 +137,7 @@ export function DeskCopilotScreen({
             callee={calleeFor(role, caseDetail)}
           />
 
-          <button className={`mic-btn ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live"}>
+          <button className={`mic-btn ${micActive ? "live" : ""}`} onClick={() => toggleMic()} disabled={mode !== "gemini_live" && !micActive}>
             {micActive ? <MicOff size={20} /> : <Mic size={20} />}
             {micActive ? "Listening… tap to stop" : "Tap to speak"}
           </button>
