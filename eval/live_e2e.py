@@ -40,6 +40,7 @@ SCENES = [
         "bystander",
         [
             "Hello! Highway pe accident hua hai, Lucknow mein NH-44 par. Ek aadmi behosh pada hai aur sir se khoon beh raha hai!",
+            "Haan, 112 ko call karo.",  # 112 is called only after the caller's haan
         ],
     ),
     (
